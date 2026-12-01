@@ -260,6 +260,8 @@ services:
       # 证书和 Caddy 内部配置持久化到具名卷，容器重建后不丢。
       - caddy_data:/data
       - caddy_config:/config
+      # 根域名的个人主页占位静态文件；以后换成真实内容只需改 public/index.html。
+      - ./public:/var/www/zhengjj:ro
 
     depends_on:
       # 等 app 就绪再启动，避免 Caddy 启动时上游不可达反复重试。

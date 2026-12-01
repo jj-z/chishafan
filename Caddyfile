@@ -2,7 +2,7 @@
 # Caddy 启动时自动向 Let's Encrypt 申请证书，到期前自动续期，
 # 无需手动配置证书或续期任务，也不需要 SSL 配置文件。
 
-# chishafan 子域名——吃饭番主站
+# ---------- chishafan 子域名：吃饭番主站 ----------
 chishafan.zhengjj.cn {
 	# 开启 gzip 压缩，文本资源（HTML / JS / CSS / JSON）自动压缩，
 	# 对移动端和 3M 带宽环境下的加载速度帮助明显。
@@ -14,12 +14,18 @@ chishafan.zhengjj.cn {
 	reverse_proxy app:3000
 }
 
-# 根域名和 www 临时跳转——以后根域名用作个人主站时再替换。
-# 301 永久重定向，浏览器和搜索引擎都会记住这个跳转关系。
+# ---------- 根域名 + www：个人主站占位 ----------
+# 目前只放一个静态 "即将上线" 页面，以后个人主站开发好后：
+#   方案 A：改成 reverse_proxy 到新服务（再开一个容器）
+#   方案 B：Caddy 直接 serve 静态目录，替换下面的 root + file_server 即可
 zhengjj.cn {
-	redir https://chishafan.zhengjj.cn 301
+	# 把 www 统一 301 到根域名，搜索引擎只认一个地址。
+	# Caddy 的 site block 之间不冲突，这里处理裸域，下面的 www 块处理跳转。
+	root * /var/www/zhengjj
+	file_server
 }
 
 www.zhengjj.cn {
-	redir https://chishafan.zhengjj.cn 301
+	# 301 永久重定向，浏览器和搜索引擎都会记住，不会重复收录。
+	redir https://zhengjj.cn{uri} 301
 }
