@@ -42,6 +42,13 @@ const userEmail = computed(() => session.user.value?.email ?? '')
         <el-main class="admin-main">
           <slot />
         </el-main>
+
+        <!-- 管理端也必须展示 ICP 备案号（合规要求：网站所有页面底部都要有） -->
+        <footer class="admin-footer">
+          <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
+            粤ICP备2026194507号-1
+          </a>
+        </footer>
       </el-container>
     </el-container>
   </el-config-provider>
@@ -197,5 +204,21 @@ const userEmail = computed(() => session.user.value?.email ?? '')
   // 滚动权交给 admin-main：列表页通过 height: 100% 把表格撑满后内部滚，
   // 看板/审计等内容型页面靠 admin-main 整体滚动——两者共用这一条滚动条。
   overflow-y: auto;
+}
+
+.admin-footer {
+  flex: 0 0 auto;
+  padding: 10px 20px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--app-color-text-muted);
+  border-top: 1px solid var(--app-color-line);
+  background: var(--app-color-surface);
+
+  a {
+    color: inherit;
+    text-decoration: none;
+    &:hover { color: var(--app-color-primary); }
+  }
 }
 </style>

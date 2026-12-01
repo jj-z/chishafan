@@ -24,6 +24,14 @@ const hideTabbar = computed(() => !TAB_PATHS.includes(route.path))
       <van-tabbar-item to="/favorites" icon="star-o">收藏</van-tabbar-item>
       <van-tabbar-item to="/me" icon="user-o">我的</van-tabbar-item>
     </van-tabbar>
+
+    <!-- ICP 备案号：工信部要求国内服务器所有页面底部必须展示，链接指向 beian.miit.gov.cn。
+         放在 tabbar 下方，用 11px 浅灰小字，不抢主视觉但合规。 -->
+    <footer class="app-footer" :class="{ 'app-footer--with-tabbar': !hideTabbar }">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
+        粤ICP备2026194507号-1
+      </a>
+    </footer>
   </div>
 </template>
 
@@ -32,12 +40,27 @@ const hideTabbar = computed(() => !TAB_PATHS.includes(route.path))
 // 权重高于 main.scss 里的 .app-shell，会把纸纹颗粒和上下暗角一起覆盖成平涂色。
 // 底色与质感统一由全局 .app-shell 负责。
 .app-main {
-  // 给底部 tabbar 留出空间，否则最后一行内容会被盖住
-  padding-bottom: calc(50px + env(safe-area-inset-bottom));
+  // 给底部 tabbar + 备案号留出空间，否则最后一行内容会被盖住
+  padding-bottom: calc(50px + 28px + env(safe-area-inset-bottom));
 
-  // 无 tabbar 的二级页不需要这段留白，否则底部会多出一条空隙。
+  // 无 tabbar 的二级页只需留备案号空间，不额外多算。
   &--full {
-    padding-bottom: 0;
+    padding-bottom: 28px;
+  }
+}
+
+.app-footer {
+  flex-shrink: 0;
+  padding: 6px 16px 10px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--app-color-text-muted);
+  line-height: 1.4;
+
+  a {
+    color: inherit;
+    text-decoration: none;
+    &:hover { color: var(--app-color-primary); }
   }
 }
 </style>
