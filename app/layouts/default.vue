@@ -25,9 +25,10 @@ const hideTabbar = computed(() => !TAB_PATHS.includes(route.path))
       <van-tabbar-item to="/me" icon="user-o">我的</van-tabbar-item>
     </van-tabbar>
 
-    <!-- ICP 备案号：工信部要求国内服务器所有页面底部必须展示，链接指向 beian.miit.gov.cn。
-         放在 tabbar 下方，用 11px 浅灰小字，不抢主视觉但合规。 -->
-    <footer class="app-footer" :class="{ 'app-footer--with-tabbar': !hideTabbar }">
+    <!-- ICP 备案号：只在非 tab 页展示（hideTabbar=true 即二级页）。
+         用 margin-top: auto 让它成为 sticky footer：内容不满一页时被推到视口底部，
+         内容超出时跟随内容结束。主 tab 页底部已有 tabbar，备案号多余且占空间。 -->
+    <footer v-if="hideTabbar" class="app-footer">
       <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
         粤ICP备2026194507号-1
       </a>
@@ -39,18 +40,33 @@ const hideTabbar = computed(() => !TAB_PATHS.includes(route.path))
 // 这里不要再给 .app-shell 写 background：scoped 会编译成 .app-shell[data-v-x]，
 // 权重高于 main.scss 里的 .app-shell，会把纸纹颗粒和上下暗角一起覆盖成平涂色。
 // 底色与质感统一由全局 .app-shell 负责。
-.app-main {
-  // 给底部 tabbar + 备案号留出空间，否则最后一行内容会被盖住
-  padding-bottom: calc(50px + 28px + env(safe-area-inset-bottom));
+.app-shell {
+  // flex column + min-height 100dvh 是实现 sticky footer 的核心：
+  // 子项 main flex:1 吃满剩余空间，footer 用 margin-top:auto 被推到底部
+  // —— 无论内容多少，footer 要么贴视口底、要么贴内容底。
+  display: flex;
+  flex-direction: column;
+}
 
-  // 无 tabbar 的二级页只需留备案号空间，不额外多算。
+.app-main {
+  // flex:1 让内容区吃掉所有剩余高度，main 里的内容不满时自然留空白给 footer 贴底。
+  flex: 1 0 auto;
+
+  // 给底部 tabbar 留出空间，否则最后一行内容会被盖住；备案号在 tab 页不显示，
+  // 所以 tab 页（非 full）只算 tabbar 高度 + safe-area。
+  padding-bottom: calc(50px + env(safe-area-inset-bottom));
+
+  // 非 tab 页（full）：没有 tabbar，备案号会被 flex 推到底部，不需要额外 padding。
   &--full {
-    padding-bottom: 28px;
+    padding-bottom: 0;
   }
 }
 
 .app-footer {
   flex-shrink: 0;
+  // margin-top:auto 实现 sticky footer 的关键：flex 容器里 auto margin
+  // 会吃掉所有可用剩余空间，把自身推到最末端。
+  margin-top: auto;
   padding: 6px 16px 10px;
   text-align: center;
   font-size: 11px;
