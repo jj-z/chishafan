@@ -1,126 +1,280 @@
-# 本地/单机部署编排（P2-18）。
-# 启动顺序：db 健康 → migrate 一次性执行完 → app 启动。
+# =============================================================================
+# 本地 / 单机部署编排
+#
+# 启动顺序：db（健康检查通过）→ migrate（一次性执行完）→ app 启动
 # 首次启动后如需演示数据：docker compose run --rm seed
 #
-# 注意：默认密码仅用于本地演示；生产请通过环境变量覆盖 POSTGRES_PASSWORD 与 NUXT_APP_SECRET。
+# Compose V2 已不需要写 version 字段。
+#
+# 变量来源：
+#   compose 只读取宿主机 .env 做“插值”（${VAR} 替换），不会自动把 .env 注入容器。
+#   要进容器的变量，必须在对应服务的 environment 里显式列出（见 app 服务）。
+#   ${VAR:-默认值} 的默认值只用于本地演示，生产必须通过 .env 覆盖。
+# =============================================================================
 
 services:
+  # ---------------------------------------------------------------------------
+  # db：PostgreSQL 数据库
+  # ---------------------------------------------------------------------------
   db:
-    # 必须使用带 pgvector 的镜像：AI 问答的知识库索引依赖 vector 扩展，
-    # 官方 postgres 镜像不含该扩展，迁移会在 CREATE EXTENSION 处失败。
+    # 必须用带 pgvector 的镜像：
+    #   AI 问答的知识库检索依赖 PostgreSQL 的 vector 扩展；
+    #   官方 postgres 镜像不含该扩展，迁移执行 CREATE EXTENSION vector 时会失败。
     image: pgvector/pgvector:pg16
+
+    # unless-stopped：异常退出或服务器重启后自动拉起；
+    # 但手动执行 docker compose stop 后不会被自动拉起。
     restart: unless-stopped
+
     environment:
+      # 首次初始化数据卷时创建数据库和用户；之后修改这些变量不会改变已有库。
+      # 默认值仅用于本地开发，生产必须用 .env 中的强密码覆盖。
       POSTGRES_DB: ${POSTGRES_DB:-chishafan}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+
     volumes:
+      # 具名卷持久化数据：容器删除/重建后数据仍在。
+      # 不要改成宿主机目录，除非明确知道目录权限（uid 999）该怎么处理。
       - pgdata:/var/lib/postgresql/data
-    # 数据库日志同样做体积上限，异常时保留最近 3 个 10MB 文件足够排查。
+
+    # Docker 默认的 json-file 日志会无限增长。
+    # 限制为单个 10MB、最多 3 个文件，异常时保留最近日志足够排查，又不会撑爆磁盘。
     logging:
       driver: json-file
       options:
         max-size: '10m'
         max-file: '3'
+
     ports:
-      # 只给本机 `npm run dev` 用；容器内的 app/migrate 仍走 db:5432。
-      # 5433 已被其它项目占用，这里用 5434。
-      - '5434:5432'
+      # 只绑定本机：Caddy 和 app 都通过 compose 内部网络访问 db:5432，
+      # 这个端口仅给宿主机的备份脚本或临时调试用，不对外暴露。
+      - '127.0.0.1:5434:5432'
+
     healthcheck:
+      # pg_isready 检查数据库是否可接受连接。
+      # 只有健康检查通过，migrate 才会启动（见下方 depends_on）。
       test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-chishafan}']
+      # 每 5 秒检查一次，超时 5 秒，失败 10 次才判定不健康。
+      # 首次初始化数据库需要时间，重试次数留足避免误判。
       interval: 5s
       timeout: 5s
       retries: 10
 
+  # ---------------------------------------------------------------------------
+  # migrate：一次性迁移服务
+  # ---------------------------------------------------------------------------
   migrate:
     build:
+      # 使用当前目录作为构建上下文，并只构建到 migrator 阶段，
+      # 这样镜像里包含 prisma CLI，但不包含最终运行产物。
       context: .
       target: migrator
+
     environment:
+      # 容器内通过服务名 db 访问数据库，不能用 localhost。
       DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@db:5432/chishafan?schema=public}
+
     depends_on:
       db:
+        # 等 db 健康检查通过再启动，避免迁移时数据库还没准备好。
         condition: service_healthy
+
+    # 迁移是一次性任务，执行完退出即可，不需要自动重启。
     restart: 'no'
 
+  # ---------------------------------------------------------------------------
+  # seed：灌入演示数据（可选工具，默认不启动）
+  # ---------------------------------------------------------------------------
   seed:
     build:
       context: .
       target: migrator
+
+    # 覆盖镜像默认的迁移命令，改为执行项目的 seed 脚本。
     command: ['npm', 'run', 'db:seed']
+
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@db:5432/chishafan?schema=public}
+      # seed 会创建用户，需要密钥来生成密码哈希；生产用 .env 中的真实值覆盖。
       NUXT_APP_SECRET: ${NUXT_APP_SECRET:-local-dev-secret-at-least-32-characters}
+
     depends_on:
       migrate:
+        # 必须等迁移成功完成后才能灌数据，否则表还不存在。
         condition: service_completed_successfully
+
+    # profiles 中的服务不会随 docker compose up 启动，
+    # 只能用 docker compose run --rm seed 显式执行，避免误触发。
+    # 注意：每次执行都会把管理员密码重置为默认值。
     profiles: ['tools']
 
+  # ---------------------------------------------------------------------------
+  # compress：批量压缩历史菜品图（可选工具，默认不启动）
+  # ---------------------------------------------------------------------------
   compress:
-    # 复用 migrator 镜像（含 devDependencies 里的 sharp / tsx），在容器内原地压缩历史菜品图。
-    # 用法：docker compose run --rm compress
-    #       docker compose run --rm compress npm run images:compress -- --dry-run
+    # 复用 migrator 镜像：里面保留了 devDependencies 中的 sharp（图片处理）和 tsx。
+    # 用法：
+    #   docker compose run --rm compress
+    #   docker compose run --rm compress npm run images:compress -- --dry-run
     build:
       context: .
       target: migrator
+
     command: ['npm', 'run', 'images:compress']
+
     environment:
+      # 告诉脚本去哪里找上传图片。
       UPLOAD_DIR: /app/.data/uploads
+
     volumes:
+      # 挂载同一个 uploads 卷，脚本读写的才是线上真实图片。
       - uploads:/app/.data/uploads
+
     profiles: ['tools']
 
+  # ---------------------------------------------------------------------------
+  # app：Nuxt / Nitro 应用
+  # ---------------------------------------------------------------------------
   app:
     build:
       context: .
+      # 只构建到 runner 阶段：最终镜像不含源码和 devDependencies。
       target: runner
+
+    # 异常退出或服务器重启后自动恢复；手动 stop 除外。
     restart: unless-stopped
+
     ports:
-      - '${PORT:-3000}:3000'
+      # 只绑定本机：外部流量由 Caddy 统一接收并转发到这里，
+      # app 不直接暴露到公网，避免绕过 HTTPS 访问。
+      - '127.0.0.1:${PORT:-3000}:3000'
+
     environment:
+      # --- 必填：数据库连接 ---
+      # host 必须是 db（服务名）；端口是容器内 5432，不是宿主机映射的 5434。
       DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@db:5432/chishafan?schema=public}
+
+      # --- 必填：会话密钥 ---
+      # 用于签名 Cookie；少于 32 字符启动时会报错（见 server/plugins/env-check.ts）。
+      # 生成后必须固定，改动会导致所有用户被登出。
       NUXT_APP_SECRET: ${NUXT_APP_SECRET:-local-dev-secret-at-least-32-characters}
+
+      # --- 站点地址 ---
+      # 用于生成邮件里的链接、分享链接等。生产填 https://你的域名。
       NUXT_APP_URL: ${NUXT_APP_URL:-http://localhost:3000}
+
+      # --- AI 推荐（可选，三件套要么全配要么全不配）---
+      # 未配置时 AI 推荐会提示“未配置”，随机推荐仍可用。
+      # BASE_URL 必须是完整端点，包含 /chat/completions。
       NUXT_LLM_BASE_URL: ${NUXT_LLM_BASE_URL:-}
       NUXT_LLM_MODEL: ${NUXT_LLM_MODEL:-}
       NUXT_LLM_API_KEY: ${NUXT_LLM_API_KEY:-}
+
+      # --- 邮件服务 Resend（可选）---
+      # 未配置时生产环境的找回密码 / 邮箱换绑返回 503。
       NUXT_RESEND_API_KEY: ${NUXT_RESEND_API_KEY:-}
       NUXT_MAIL_FROM: ${NUXT_MAIL_FROM:-}
-      # 以下可选变量必须显式透传：compose 只读宿主机 .env 做插值，不会自动塞进容器。
-      # 默认值写成空串是安全的——代码里空值会回落到内置默认值（见 quotaMath / rateLimit / knowledge）。
+
+      # --- 知识库向量化（可选）---
+      # 未配置时知识库检索自动降级为关键词匹配，后台同步跳过向量化。
+      #
+      # 这一组和下面几组必须显式透传：
+      # compose 不会把宿主机 .env 自动塞进容器，只用于 ${} 插值。
+      # 默认值写成空串是安全的：代码里空值会回落到内置默认值
+      # （见 quotaMath / rateLimit / knowledge 相关逻辑）。
       NUXT_EMBEDDING_BASE_URL: ${NUXT_EMBEDDING_BASE_URL:-}
       NUXT_EMBEDDING_MODEL: ${NUXT_EMBEDDING_MODEL:-}
       NUXT_EMBEDDING_API_KEY: ${NUXT_EMBEDDING_API_KEY:-}
       NUXT_EMBEDDING_DIMENSIONS: ${NUXT_EMBEDDING_DIMENSIONS:-}
+
+      # --- RAG 检索阈值（可选）---
       NUXT_RAG_THRESHOLD: ${NUXT_RAG_THRESHOLD:-}
+
+      # --- AI 每日配额（可选，按次数）---
       NUXT_AI_DAILY_QUOTA_USER: ${NUXT_AI_DAILY_QUOTA_USER:-}
       NUXT_AI_DAILY_QUOTA_GUEST: ${NUXT_AI_DAILY_QUOTA_GUEST:-}
+
+      # --- AI 每日 Token 上限（可选）---
       NUXT_AI_DAILY_TOKEN_USER: ${NUXT_AI_DAILY_TOKEN_USER:-}
       NUXT_AI_DAILY_TOKEN_GUEST: ${NUXT_AI_DAILY_TOKEN_GUEST:-}
+
+      # --- 就餐历史保留天数（可选）---
       HISTORY_DAYS: ${HISTORY_DAYS:-}
-      # 菜品图上传目录：必须落在卷上，容器重建后图片才不会丢
+
+      # 菜品图上传目录：
+      # 必须指向挂载卷上的路径，否则容器重建后图片会随容器文件系统一起丢失。
       UPLOAD_DIR: /app/.data/uploads
-    # 限制单个容器的日志体积，避免长期运行后 json 日志把磁盘写满。
+
+    # 同样限制日志体积，避免长期运行把磁盘写满。
     logging:
       driver: json-file
       options:
         max-size: '10m'
         max-file: '3'
+
     volumes:
+      # 菜品图片持久化到具名卷，和代码、数据库分离。
       - uploads:/app/.data/uploads
+
     depends_on:
       migrate:
+        # 等迁移成功后启动，避免应用启动时表不存在。
         condition: service_completed_successfully
+
     healthcheck:
+      # 调用应用自身的健康检查接口，数据库不可用时该接口返回 503。
+      # 用 node -e + 内置 fetch，而不是 curl/wget：
+      #   slim 镜像默认没有这些工具，Node 22 自带 fetch，无需额外安装。
       test:
         [
           'CMD-SHELL',
           'node -e "fetch(\"http://127.0.0.1:3000/api/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"',
         ]
+      # 每 30 秒检查一次；连续失败 3 次标记为 unhealthy。
       interval: 30s
       timeout: 5s
       retries: 3
 
+  # ---------------------------------------------------------------------------
+  # caddy：反向代理 + 自动 HTTPS
+  # ---------------------------------------------------------------------------
+  caddy:
+    # 官方 Caddy 镜像，内置 Let's Encrypt 证书管理。
+    # 首次启动时自动为 Caddyfile 中声明的所有域名申请证书，
+    # 并在证书到期前自动续期，无需手动维护。
+    image: caddy:2
+
+    # 异常退出或服务器重启后自动恢复。
+    restart: unless-stopped
+
+    ports:
+      # 80 和 443 是 HTTP/HTTPS 标准端口，Caddy 必须直接监听公网。
+      # 80 端口同时用于 Let's Encrypt 的 HTTP-01 证书校验，不能改。
+      - '80:80'
+      - '443:443'
+
+    volumes:
+      # 挂载项目根目录的 Caddyfile 为只读，避免运行中被容器进程改写。
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # 证书和 Caddy 内部配置持久化到具名卷，容器重建后不丢。
+      - caddy_data:/data
+      - caddy_config:/config
+
+    depends_on:
+      # 等 app 就绪再启动，避免 Caddy 启动时上游不可达反复重试。
+      - app
+
+# -----------------------------------------------------------------------------
+# 具名卷
+# pgdata：数据库文件；uploads：菜品图片。
+# 使用具名卷而不是容器内目录，容器删除/重建后数据仍然保留。
+# 备份脚本和 compress 服务通过卷名访问同一份数据。
+#
+# caddy_data / caddy_config：Caddy 证书与内部配置持久化。
+# -----------------------------------------------------------------------------
 volumes:
   pgdata:
   uploads:
+  caddy_data:
+  caddy_config:
