@@ -21,11 +21,19 @@ export function useFavorites() {
       return
     }
     if (loaded.value && !force) return
-    const data = await apiFetch('/api/favorites', favoriteListResultSchema, {
-      query: { page: 1, pageSize: 50 },
-    })
-    dishes.value = data.items.map((item) => item.dish)
-    loaded.value = true
+    try {
+      const data = await apiFetch('/api/favorites', favoriteListResultSchema, {
+        query: { page: 1, pageSize: 50 },
+      })
+      dishes.value = data.items.map((item) => item.dish)
+      loaded.value = true
+    } catch (err: unknown) {
+      // 401 时 apiFetch 已把前端登录态刷成游客：清掉本地收藏并静默结束，
+      // 既不会把上一个账号的收藏继续挂在页面上，也不会抛出未捕获的 promise rejection。
+      if ((err as { statusCode?: number })?.statusCode !== 401) throw err
+      dishes.value = []
+      loaded.value = false
+    }
   }
 
   /** 当前是否已收藏。收藏列表是页面级状态，直接查本地数组即可。 */

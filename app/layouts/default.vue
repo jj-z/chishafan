@@ -9,6 +9,20 @@ const route = useRoute()
  */
 const TAB_PATHS = ['/', '/dishes', '/favorites', '/me']
 const hideTabbar = computed(() => !TAB_PATHS.includes(route.path))
+
+/**
+ * 自带底部固定栏的页面：聊天输入条、菜品详情操作栏、口味偏好保存栏。
+ * 这些页面的固定栏已经占住视口底部，备案号再加进来只会多出一截文档高度，
+ * 移动端往下拖（overscroll）时就会把备案号从固定栏下面拽出来，看起来像 UI 漏了一块。
+ * 所以这几页不渲染备案号。
+ */
+const OWN_BOTTOM_BAR_PATHS = ['/chat', '/preferences']
+const hasOwnBottomBar = computed(
+  () => OWN_BOTTOM_BAR_PATHS.includes(route.path) || /^\/dishes\/[^/]+$/.test(route.path),
+)
+
+// 备案号只在「没有 tabbar 也没有自己的底部固定栏」的二级页展示
+const showFooter = computed(() => !hideTabbar.value && !hasOwnBottomBar.value)
 </script>
 
 <template>
@@ -25,10 +39,10 @@ const hideTabbar = computed(() => !TAB_PATHS.includes(route.path))
       <van-tabbar-item to="/me" icon="user-o">我的</van-tabbar-item>
     </van-tabbar>
 
-    <!-- ICP 备案号：只在非 tab 页展示（hideTabbar=true 即二级页）。
+    <!-- ICP 备案号：只在没有 tabbar、也没有自带底部固定栏的二级页展示。
          用 margin-top: auto 让它成为 sticky footer：内容不满一页时被推到视口底部，
          内容超出时跟随内容结束。主 tab 页底部已有 tabbar，备案号多余且占空间。 -->
-    <footer v-if="hideTabbar" class="app-footer">
+    <footer v-if="showFooter" class="app-footer">
       <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
         粤ICP备2026194507号-1
       </a>
@@ -76,7 +90,9 @@ const hideTabbar = computed(() => !TAB_PATHS.includes(route.path))
   a {
     color: inherit;
     text-decoration: none;
-    &:hover { color: var(--app-color-primary); }
+    &:hover {
+      color: var(--app-color-primary);
+    }
   }
 }
 </style>

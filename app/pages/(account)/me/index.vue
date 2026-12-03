@@ -86,11 +86,22 @@ async function loadSummary() {
     const data = await apiFetch('/api/me/summary', meSummarySchema)
     summary.value = data
   } catch (err: unknown) {
+    summary.value = null
+    // 401 时 apiFetch 已刷新登录态，页面会自动回落到游客视图；
+    // 提示用服务端中文文案（apiFetch 已把 `[GET] ... 401` 这类调试信息转成可读文案）。
     showToast((err as Error).message || '加载失败')
   } finally {
     loading.value = false
   }
 }
+
+// 统计还没回来（或加载失败）时不要显示「未登录」：登录态与统计是两个来源，
+// 混用会让已登录用户看到「未登录 + 已登录提示」的自相矛盾卡片。
+const displayName = computed(() => {
+  if (summary.value?.nickname) return summary.value.nickname
+  if (summary.value?.email) return summary.value.email
+  return session.loggedIn.value ? '我的账号' : '未登录'
+})
 
 onMounted(loadSummary)
 
@@ -167,7 +178,7 @@ function goProfile() {
         <van-icon name="user-o" size="28" color="#fff5e6" />
       </div>
       <div class="me__identity">
-        <p class="me__name">{{ summary?.nickname || summary?.email || '未登录' }}</p>
+        <p class="me__name">{{ displayName }}</p>
         <p class="me__hint">
           {{ session.loggedIn.value ? '已登录，数据跨设备同步' : '登录后收藏与历史跨设备同步' }}
         </p>

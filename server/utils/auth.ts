@@ -39,11 +39,17 @@ export async function requireActiveUser(event: H3Event): Promise<ActiveUser> {
     },
   })
   if (!dbUser) {
+    // 账号已注销：顺手清掉浏览器里的旧 cookie。只返回 401 不清 cookie 的话，
+    // 前端 useUserSession() 读到的仍是「已登录」，会渲染出自相矛盾的状态
+    // （例如「我的」页显示「未登录」却提示「已登录」），并反复请求 401。
+    await clearUserSession(event)
     throw createError({ statusCode: 401, statusMessage: '账号已注销，请重新登录' })
   }
   // 先比会话版本再判禁用：禁用时服务端会自增 sessionVersion（AUTH-17），
   // 已签发会话因此返回 401；版本一致却仍被禁用说明是异常数据，返回 403 作为兜底。
   if ((user.sessionVersion ?? 0) !== dbUser.sessionVersion) {
+    // 同上：会话已失效也要清 cookie，否则前端会一直以为还登录着。
+    await clearUserSession(event)
     throw createError({ statusCode: 401, statusMessage: '登录状态已失效，请重新登录' })
   }
   if (dbUser.disabledAt) {

@@ -17,9 +17,17 @@ export function useHistory() {
       return
     }
     if (loaded.value && !force) return
-    const data = await apiFetch('/api/history/today', historyTodaySchema)
-    eatenTodayIds.value = data.dishIds
-    loaded.value = true
+    try {
+      const data = await apiFetch('/api/history/today', historyTodaySchema)
+      eatenTodayIds.value = data.dishIds
+      loaded.value = true
+    } catch (err: unknown) {
+      // 401 时 apiFetch 已把前端登录态刷成游客：清空已吃记录并静默结束，
+      // 避免游客看到上一个账号的「今天吃过了」，也避免首页出现未捕获的 promise rejection。
+      if ((err as { statusCode?: number })?.statusCode !== 401) throw err
+      eatenTodayIds.value = []
+      loaded.value = false
+    }
   }
 
   /** 今天是否吃过某道菜。 */
