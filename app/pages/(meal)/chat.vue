@@ -668,8 +668,6 @@ function goBack() {
     line-height: 1.4;
     color: var(--app-color-text-secondary);
     text-align: center;
-    // 用页面纸色实底而不是半透明：这一条紧贴输入区，半透明会让底下滚动的消息透出一道色差
-    background: var(--app-color-bg);
     border-top: 1px solid var(--app-color-line);
   }
 
