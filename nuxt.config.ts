@@ -26,12 +26,22 @@ export default defineNuxtConfig({
     port: 3000,
   },
 
-  // 会话 Cookie 默认带 Secure 标记（h3 的 useSession 默认值）。浏览器只允许在 HTTPS
-  // 或 localhost 这种「安全上下文」里写入 Secure Cookie，手机用 http://<内网IP>:3000
-  // 访问时会直接丢弃它，表现为「登录接口返回成功，但页面仍然是未登录」。
-  // 所以只在开发环境关闭 Secure；NODE_ENV=production 时保持默认 true，线上必须走 HTTPS。
+  // 会话配置，最终会作为 h3 useSession 的 config 使用。
+  //
+  // maxAge（AUTH-05：会话有效期 7 天）：
+  //   h3 只有拿到 maxAge 才会做两件事：给 Cookie 写 expires，并给 iron seal 带 ttl；
+  //   服务端解封时还会校验会话年龄。不配的话 Cookie 没有 expires（关浏览器即失效），
+  //   封印也没有服务端过期校验，与规范不一致。
+  //   注意这是「从会话创建时间起算」的绝对 7 天，不是每次请求续期（h3 不会刷新 createdAt），
+  //   到期后浏览器不再发送 Cookie，用户必须重新登录。改这个值要同步 docs/domain.md 的 AUTH-05。
+  //
+  // cookie.secure：h3 的 useSession 默认带 Secure 标记。浏览器只允许在 HTTPS
+  //   或 localhost 这种「安全上下文」里写入 Secure Cookie，手机用 http://<内网IP>:3000
+  //   访问时会直接丢弃它，表现为「登录接口返回成功，但页面仍然是未登录」。
+  //   所以只在开发环境关闭 Secure；NODE_ENV=production 时保持默认 true，线上必须走 HTTPS。
   runtimeConfig: {
     session: {
+      maxAge: 60 * 60 * 24 * 7,
       cookie: {
         secure: process.env.NODE_ENV === 'production',
       },
