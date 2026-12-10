@@ -25,6 +25,12 @@ defineProps<{
 
       <slot />
     </div>
+
+    <!-- 备案号：认证页是「标题 + 表单正好一屏」的设计，布局层的 footer 会把它撑出视口，
+         所以这里绝对定位在底部照片上，不占文档流、不改变一屏的排版；文字用浅色压在暗角上保证可读。 -->
+    <div class="auth-shell__icp">
+      <IcpRecord />
+    </div>
   </div>
 </template>
 
@@ -120,5 +126,21 @@ defineProps<{
   line-height: 1.6;
   letter-spacing: 0.02em;
   color: #8e6b47;
+}
+
+// 底部备案号：absolute 定位在外壳最底部，完全脱离文档流，
+// 不参与 .auth-shell__content 的高度计算，一屏布局（标题 + 表单居中）保持原样。
+// 颜色取浅米白：这一条压在底部美食照片压暗区域上，深色字会糊成一片。
+.auth-shell__icp {
+  position: absolute;
+  right: 0;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: 0;
+  z-index: 2;
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  color: rgb(255 243 228 / 72%);
+  text-align: center;
 }
 </style>

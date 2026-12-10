@@ -11,23 +11,37 @@ const TAB_PATHS = ['/', '/dishes', '/favorites', '/me']
 const hideTabbar = computed(() => !TAB_PATHS.includes(route.path))
 
 /**
- * 自带底部固定栏的页面：聊天输入条、菜品详情操作栏、口味偏好保存栏。
- * 这些页面的固定栏已经占住视口底部，备案号再加进来只会多出一截文档高度，
- * 移动端往下拖（overscroll）时就会把备案号从固定栏下面拽出来，看起来像 UI 漏了一块。
- * 所以这几页不渲染备案号。
+ * 自带底部固定操作栏的页面：口味偏好保存栏、菜品详情操作栏。
+ * 这两页的操作栏 fixed 在视口底部，备案号必须让出这段高度（约 66px + 安全区），
+ * 否则会被压在操作栏下面，等于没展示。
  */
-const OWN_BOTTOM_BAR_PATHS = ['/chat', '/preferences']
-const hasOwnBottomBar = computed(
-  () => OWN_BOTTOM_BAR_PATHS.includes(route.path) || /^\/dishes\/[^/]+$/.test(route.path),
+const ACTION_BAR_PATHS = ['/preferences']
+const hasActionBar = computed(
+  () => ACTION_BAR_PATHS.includes(route.path) || /^\/dishes\/[^/]+$/.test(route.path),
 )
 
-// 备案号只在「没有 tabbar 也没有自己的底部固定栏」的二级页展示
-const showFooter = computed(() => !hideTabbar.value && !hasOwnBottomBar.value)
+/**
+ * 认证页（登录 / 注册 / 找回密码 / 重置密码 / 确认邮箱）是「标题 + 表单正好一屏」的独立视觉，
+ * 布局层的 footer 会多顶出一条滚动、把照片背景与表单推出视口，破坏原来的排版；
+ * 所以这几页的备案号由 AuthShell 自己在底部绝对定位渲染。
+ */
+const AUTH_PATHS = ['/login', '/register', '/forgot-password', '/reset-password', '/confirm-email']
+const isAuthPage = computed(() => AUTH_PATHS.includes(route.path))
+
+/**
+ * 备案号在除聊天页、认证页之外的所有页面展示，四个主 tab 页（尤其是首页 /）必须在其中：
+ * 工信部备案核查的第一条就是「网站主页需展示与备案一致、可核验的 ICP 编号」，
+ * 首页不展示会被直接驳回。
+ * 聊天页排除在外的原因：它是 100dvh 的整屏流式布局（输入条在文档流末尾），
+ * 布局层再插一个 footer 会把整页顶出视口，备案号要往下滚才能看到；
+ * 所以聊天页由页面自己在输入条上方渲染一份（见 pages/(meal)/chat.vue）。
+ */
+const showFooter = computed(() => route.path !== '/chat' && !isAuthPage.value)
 </script>
 
 <template>
   <div class="app-shell">
-    <main class="app-main" :class="{ 'app-main--full': hideTabbar }">
+    <main class="app-main">
       <slot />
     </main>
 
@@ -39,13 +53,18 @@ const showFooter = computed(() => !hideTabbar.value && !hasOwnBottomBar.value)
       <van-tabbar-item to="/me" icon="user-o">我的</van-tabbar-item>
     </van-tabbar>
 
-    <!-- ICP 备案号：只在没有 tabbar、也没有自带底部固定栏的二级页展示。
-         用 margin-top: auto 让它成为 sticky footer：内容不满一页时被推到视口底部，
-         内容超出时跟随内容结束。主 tab 页底部已有 tabbar，备案号多余且占空间。 -->
-    <footer v-if="showFooter" class="app-footer">
-      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
-        粤ICP备2026194507号-1
-      </a>
+    <!-- ICP 备案号：除聊天页外全站展示，首页等主 tab 页必须有（备案核查项）。
+         margin-top:auto 让它成为 sticky footer：内容不满一页时被推到视口底部，
+         内容超出时跟随内容结束。底部有固定栏的页面（tabbar / 操作栏）要按各自高度让位。 -->
+    <footer
+      v-if="showFooter"
+      class="app-footer"
+      :class="{
+        'app-footer--above-tabbar': !hideTabbar,
+        'app-footer--above-action-bar': hasActionBar,
+      }"
+    >
+      <IcpRecord />
     </footer>
   </div>
 </template>
@@ -66,14 +85,9 @@ const showFooter = computed(() => !hideTabbar.value && !hasOwnBottomBar.value)
   // flex:1 让内容区吃掉所有剩余高度，main 里的内容不满时自然留空白给 footer 贴底。
   flex: 1 0 auto;
 
-  // 给底部 tabbar 留出空间，否则最后一行内容会被盖住；备案号在 tab 页不显示，
-  // 所以 tab 页（非 full）只算 tabbar 高度 + safe-area。
-  padding-bottom: calc(50px + env(safe-area-inset-bottom));
-
-  // 非 tab 页（full）：没有 tabbar，备案号会被 flex 推到底部，不需要额外 padding。
-  &--full {
-    padding-bottom: 0;
-  }
+  // 底部占位不再写在这里：tab 页由 .app-footer--above-tabbar 让出 tabbar 的高度，
+  // 避免「内容区留白 + footer 留白」重复计算导致页面多出半屏空白。
+  padding-bottom: 0;
 }
 
 .app-footer {
@@ -83,16 +97,20 @@ const showFooter = computed(() => !hideTabbar.value && !hasOwnBottomBar.value)
   margin-top: auto;
   padding: 6px 16px 10px;
   text-align: center;
-  font-size: 11px;
-  color: var(--app-color-text-muted);
+  font-size: 12px;
+  // 备案号是核查项，不能用最浅的一档灰，保证在纸色底上清晰可读
+  color: var(--app-color-text-secondary);
   line-height: 1.4;
 
-  a {
-    color: inherit;
-    text-decoration: none;
-    &:hover {
-      color: var(--app-color-primary);
-    }
+  // 主 tab 页：底部有 50px 的固定 tabbar，备案号必须让出这段高度才能完整露出来
+  &--above-tabbar {
+    padding-bottom: calc(58px + env(safe-area-inset-bottom));
+  }
+
+  // 口味偏好 / 菜品详情：底部是约 66px 的固定操作栏（46px 按钮 + 上下 10px 内边距），
+  // 再多留 8px 间隙，备案号才不会被操作栏的上边框压住
+  &--above-action-bar {
+    padding-bottom: calc(74px + env(safe-area-inset-bottom));
   }
 }
 </style>

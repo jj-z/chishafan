@@ -45,9 +45,7 @@ const userEmail = computed(() => session.user.value?.email ?? '')
 
         <!-- 管理端也必须展示 ICP 备案号（合规要求：网站所有页面底部都要有） -->
         <footer class="admin-footer">
-          <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
-            粤ICP备2026194507号-1
-          </a>
+          <IcpRecord />
         </footer>
       </el-container>
     </el-container>
@@ -214,11 +212,5 @@ const userEmail = computed(() => session.user.value?.email ?? '')
   color: var(--app-color-text-muted);
   border-top: 1px solid var(--app-color-line);
   background: var(--app-color-surface);
-
-  a {
-    color: inherit;
-    text-decoration: none;
-    &:hover { color: var(--app-color-primary); }
-  }
 }
 </style>

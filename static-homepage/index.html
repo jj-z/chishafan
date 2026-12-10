@@ -12,7 +12,7 @@
     font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     color: #1f1f1f; background: #fafafa;
     display: flex; align-items: center; justify-content: center;
-    padding: 24px;
+    padding: 24px 24px 64px;
   }
   .card {
     max-width: 480px; width: 100%; text-align: center;
@@ -31,6 +31,15 @@
   .links { margin-top: 20px; font-size: 13px; color: #999; }
   .links a { color: #6b6b6b; text-decoration: none; }
   .links a:hover { color: var(--c); }
+  /* ICP 备案号：工信部备案核查要求网站主页底部展示与备案一致、可点击核验的编号。
+     用 fixed 固定在视口底部，页面再短也始终可见；body 预留 64px 下内边距防止遮挡卡片。 */
+  .icp {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    text-align: center; font-size: 12px; color: #6b6b6b;
+  }
+  .icp a { color: inherit; text-decoration: none; }
+  .icp a:hover { color: var(--c); }
 </style>
 </head>
 <body>
@@ -43,5 +52,12 @@
       <a href="https://github.com/jj-z/chishafan">GitHub</a>
     </div>
   </div>
+
+  <!-- 备案号必须与工信部备案信息完全一致，链接指向工信部备案管理系统供核验 -->
+  <footer class="icp">
+    <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
+      粤ICP备2026194507号-1
+    </a>
+  </footer>
 </body>
 </html>

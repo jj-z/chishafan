@@ -399,6 +399,12 @@ function goBack() {
       </div>
     </div>
 
+    <!-- 备案号：这页是 100dvh 整屏布局，布局层的 footer 会把页面顶出视口、编号要滚动才看得到，
+         所以放在输入条上方由页面自己渲染（备案要求全站每页底部都能看到编号）。 -->
+    <div class="chat__icp">
+      <IcpRecord />
+    </div>
+
     <div class="chat__input">
       <van-field
         v-model="input"
@@ -653,14 +659,27 @@ function goBack() {
     }
   }
 
-  // 输入区：半透明奶油底 + 上边框，消息滚到底时不会出现生硬的分界线。
+  // 备案号条：窄、灰、不参与滚动（flex: none），贴在输入条上方，不抢聊天内容的注意力。
+  // 与输入条同底色、分隔线画在这一条的顶边，渲染出来仍是「底部一整块」而不是两条横线。
+  &__icp {
+    flex: none;
+    padding: 2px 0 3px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--app-color-text-secondary);
+    text-align: center;
+    // background: color-mix(in srgb, var(--app-color-surface) 92%, transparent);
+    background: var(-app-color-bg);
+    border-top: 1px solid var(--app-color-line);
+  }
+
+  // 输入区：半透明奶油底，上边框由上面的备案号条承担，两者拼成一块完整底栏。
   &__input {
     display: flex;
     align-items: center;
     gap: 10px;
     padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
     background: color-mix(in srgb, var(--app-color-surface) 92%, transparent);
-    border-top: 1px solid var(--app-color-line);
     backdrop-filter: blur(8px);
 
     :deep(.van-field) {
