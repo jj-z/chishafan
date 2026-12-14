@@ -122,7 +122,7 @@
 - **REC-10**：**工具（skill.md）**定义在 `server/assets/skills/*.md`，元数据为 HTML 注释中的 JSON 块（name / description / whenToUse / parameters），正文作为工具说明注入。可用工具白名单：`get_current_time`、`get_location`、`get_weather`、`recommend_dishes`、`search_knowledge`、`record_feedback`；所有参数必须 Zod 校验，非法参数返回 `{ ok:false }` 而不是 500。模型不得通过参数构造任意查询或访问白名单外的能力。`get_location` 复用请求入口已解析的 ambient 信息（IP 城市/省份），不重复调用第三方定位；`get_weather` 返回 `mealHint`（天气餐食建议），与 system prompt 里的天气提示口径一致。
 - **REC-11**：**Agent loop**：决策阶段最多 5 步（非流式、带 tools），步数用尽或额度耗尽后必须进入作答阶段；单轮 LLM 调用 ≤6 次（5 次决策 + 1 次流式作答），单次超时 30s、整轮预算 60s、单轮 token 预算 6000；同一工具同参数最多调用 2 次。决策阶段 `max_tokens` 压到 200，最终答案用流式返回以保留打字机效果。
 - **REC-12**：**Token 配额**：登录用户默认 50000 tokens/天（`NUXT_AI_DAILY_TOKEN_USER`），游客按 IP 默认 20000（`NUXT_AI_DAILY_TOKEN_GUEST`，单轮约 5k，保证至少 4 轮），按 `(subjectKey, day)` 落库 `ai_usage_daily` 并用数据库原子自增；与按次数的 `consumeAiQuota` 两套口径并存，任一不满足都拒绝且不请求上游。请求前剩余 <200 直接拒绝；每次模型调用后推送 `quota` 事件；客户端中途断开时已消耗的 token 仍必须记账。优先使用上游 `usage`，缺失时按字符数 /1.5 估算。
-- **REC-13**：**AI 推荐必须以「一餐」为单位**：`recommend_dishes` 按 `servingMode` / `role` 组装「主菜 + 配菜 + 汤 + 主食」，不得返回一堆同角色菜品；关键词与餐别是软筛选，筛空时退回全量并说明原因，禁止因此拒答。模型漏写 `<<DISHES>>` 标记时，服务端用工具选中的菜品兜底出卡片，保证有推荐就有卡片。
+- **REC-13**：**AI 推荐必须以「一餐」为单位**：`recommend_dishes` 按 `servingMode` / `role` 组装「主菜 + 配菜 + 汤 + 主食」，不得返回一堆同角色菜品；关键词与餐别是软筛选，筛空时退回全量并说明原因，禁止因此拒答。**用户本条消息里的辣度要求（如「不要辣」「清淡点」）是请求级硬筛选**：服务端用 `parseSpicyCap` 解析出上限，在 `recommend_dishes` 与 `<<DISHES>>` 菜名反查两处同时生效，筛空时如实告知，禁止交给模型自行遵守。模型漏写 `<<DISHES>>` 标记时，服务端用工具选中的菜品兜底出卡片，保证有推荐就有卡片。
 
 ## 推荐效果埋点 (TRACK)
 - **TRACK-01**：只埋真实推荐链路上的三类事件：`IMPRESSION`（推荐结果展示给用户）、`CLICK`（用户点开推荐菜品卡片）、`DINE`（用户点「就吃它」并成功记录就餐）。来源 `source` 仅允许 `RANDOM`（首页随机一餐）/ `AI`（AI 聊天推荐）。

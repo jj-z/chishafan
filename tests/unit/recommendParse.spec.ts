@@ -7,6 +7,7 @@ import {
   matchCandidateByName,
   normalizeName,
   parseDishMarker,
+  parseSpicyCap,
   stripInternalIds,
 } from '../../server/utils/recommendParse'
 import type { RecommendCandidate } from '../../server/utils/dish'
@@ -67,6 +68,31 @@ describe('stripInternalIds', () => {
     const cs = [candidate({ id: 'd1', name: 'A' }), candidate({ id: 'd15', name: 'B' })]
     // 'd15' 里包含 'd1'，如果先替换 d1 会把 d15 变成 '5'。
     expect(stripInternalIds('试试 d15 和 d1', cs)).toBe('试试 和')
+  })
+})
+
+describe('parseSpicyCap', () => {
+  it('明确不要辣时上限是 0', () => {
+    expect(parseSpicyCap('明天带孩子吃什么好？不要辣')).toBe(0)
+    expect(parseSpicyCap('我不吃辣')).toBe(0)
+    expect(parseSpicyCap('不能吃辣')).toBe(0)
+  })
+
+  it('只要微辣或嫌太辣时上限是 1', () => {
+    expect(parseSpicyCap('微辣就行')).toBe(1)
+    expect(parseSpicyCap('别太辣，清淡点')).toBe(1)
+    // 「不要太辣」不能被「不要辣」误判成 0：两者字面不相邻，应落到「太辣」→ 1。
+    expect(parseSpicyCap('不要太辣')).toBe(1)
+  })
+
+  it('提到中辣时上限是 2', () => {
+    expect(parseSpicyCap('来个中辣的吧')).toBe(2)
+  })
+
+  it('没表达辣度要求时返回 undefined，由调用方沿用默认上限', () => {
+    expect(parseSpicyCap('明天带孩子吃什么好')).toBeUndefined()
+    expect(parseSpicyCap('想吃点辣的')).toBeUndefined()
+    expect(parseSpicyCap('来点特辣')).toBeUndefined()
   })
 })
 

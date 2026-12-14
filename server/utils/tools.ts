@@ -19,6 +19,11 @@ export interface ToolContext {
   context: RecommendContext
   /** 已按忌口/辣度/历史过滤的真实候选（REC-01）。 */
   candidates: RecommendCandidate[]
+  /**
+   * 本轮请求的辣度上限：由用户本条消息解析得出（如「不要辣」→ 0，未提及时为 3）。
+   * 候选池已按「保存的偏好」过滤过一遍，这里再叠加请求级要求，避免模型忽略用户原话。
+   */
+  requestSpicyMax: number
   /** 近 7 天点过赞的菜，用于软加权（PREF-12）。 */
   likedDishIds: Set<string>
   categoryName: (categoryId: string) => string
@@ -294,8 +299,20 @@ function runRecommendDishes(args: unknown, ctx: ToolContext): ToolOutcome {
   const { mealType, keyword } = parsed.data
   const notes: string[] = []
 
+  // 辣度上限是硬约束（PREF-03），必须最先筛且筛空就失败：
+  // 用户说「不要辣」时，后面任何软筛选放宽都不能把辣菜放回来。
+  const spicyPool = ctx.candidates.filter(
+    (candidate) => candidate.spicyLevel <= ctx.requestSpicyMax,
+  )
+  if (!spicyPool.length) {
+    return {
+      ok: false,
+      error: `菜品库里没有辣度不超过「${SPICY_LABELS[ctx.requestSpicyMax] ?? '该档'}」的菜`,
+    }
+  }
+
   // 餐别是软筛选：命中不了就退回全量，否则「晚餐时段只有早餐菜」会直接推不出东西。
-  let pool = ctx.candidates
+  let pool = spicyPool
   const targetMeal = mealType && mealType !== 'ANY' ? mealType : inferMealType()
   const byMeal = pool.filter(
     (candidate) => candidate.mealType === targetMeal || candidate.mealType === 'ANY',

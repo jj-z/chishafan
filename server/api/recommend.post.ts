@@ -18,7 +18,7 @@ import { weatherMealHint } from '../utils/ambient'
 import { getLlmConfig } from '../utils/llm'
 import { loadRecommendContext, toAmbientDto } from '../utils/recommend'
 import { consumeAiQuota } from '../utils/rateLimit'
-import { parseDishMarker } from '../utils/recommendParse'
+import { parseDishMarker, parseSpicyCap } from '../utils/recommendParse'
 import { chargeTokens, getTokenQuota, quotaSubject, registerAiRequest } from '../utils/tokenQuota'
 import { tokenLimitFor } from '../utils/quotaMath'
 import type { ToolContext } from '../utils/tools'
@@ -130,6 +130,8 @@ function buildSystemPrompt(
     '- recommend_dishes 返回的是一套餐（主食 + 主菜 + 配菜/汤），你要按这套整体介绍，',
     '  说明为什么这一餐适合用户此刻，而不是把菜一道一道孤立点评；',
     '- 只能介绍工具返回的菜，禁止自己增删或替换；',
+    '- 用户在这条消息里提出的辣度要求（如「不要辣」「清淡点」）已在本轮工具内硬过滤，',
+    '  解释理由时不得与这条要求矛盾；工具返回「没有辣度不超过…的菜」时如实告知，不要改推更辣的菜。',
     '- 工具提示「没有完全匹配」时，照实说一句「没有完全对上的，按口味配了相近的」即可，不要因此拒绝推荐。',
     '',
     '【知识问答】',
@@ -293,10 +295,14 @@ export default defineEventHandler(async (event) => {
     const categoryName = (id: string) => categoryMap.get(id) ?? '其他'
 
     const likedDishIds = await loadLikedDishIds(userId)
+    // 用户这条消息里的辣度要求（「不要辣」「清淡点」）作为本轮硬上限。
+    // 不交给模型自觉遵守：硬约束一旦靠模型，实测会被它用「下雨天驱寒」之类理由绕过。
+    const requestSpicyMax = parseSpicyCap(body.message) ?? 3
     const toolContext: ToolContext = {
       userId,
       context,
       candidates,
+      requestSpicyMax,
       likedDishIds,
       categoryName,
     }
@@ -329,7 +335,12 @@ export default defineEventHandler(async (event) => {
     agentSteps = agentResult.steps
 
     // 标记里的菜名只是「模型的选择」，菜品数据必须按菜名反查数据库组装（REC-02）。
-    const parsed = parseDishMarker(agentResult.text, candidates)
+    // 匹配池同样受本轮辣度上限约束：否则模型可能从上一轮历史里复述出一道辣菜。
+    const markerCandidates =
+      requestSpicyMax >= 3
+        ? candidates
+        : candidates.filter((candidate) => candidate.spicyLevel <= requestSpicyMax)
+    const parsed = parseDishMarker(agentResult.text, markerCandidates)
     let text = parsed.text
     let ids = parsed.dishes.map((dish) => dish.id)
 
