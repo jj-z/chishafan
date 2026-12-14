@@ -110,6 +110,37 @@ services:
     profiles: ['tools']
 
   # ---------------------------------------------------------------------------
+  # embed：知识库向量回填（可选工具，默认不启动）
+  # ---------------------------------------------------------------------------
+  embed:
+    # 复用 migrator 镜像：向量化脚本依赖 devDependencies 里的 tsx。
+    # 不能用 docker compose exec app 执行——runner 镜像只有 .output，
+    # 既没有 package.json 也没有 scripts/，npm 会直接 ENOENT。
+    build:
+      context: .
+      target: migrator
+
+    command: ['npm', 'run', 'db:embed']
+
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@db:5432/chishafan?schema=public}
+      # 向量化配置必须显式传入：镜像内没有 .env（.dockerignore 已排除），
+      # 不传的话脚本只会写片段、不生成向量，检索继续走关键词降级。
+      NUXT_EMBEDDING_API_KEY: ${NUXT_EMBEDDING_API_KEY:-}
+      NUXT_EMBEDDING_BASE_URL: ${NUXT_EMBEDDING_BASE_URL:-}
+      NUXT_EMBEDDING_MODEL: ${NUXT_EMBEDDING_MODEL:-embedding-3}
+      NUXT_EMBEDDING_DIMENSIONS: ${NUXT_EMBEDDING_DIMENSIONS:-1024}
+
+    depends_on:
+      migrate:
+        # 表结构就位后再写片段，否则 knowledge_chunks 还不存在。
+        condition: service_completed_successfully
+
+    # 一次性任务：docker compose run --rm embed
+    # 需要清空重建：docker compose run --rm embed npm run db:embed -- --force
+    profiles: ['tools']
+
+  # ---------------------------------------------------------------------------
   # compress：批量压缩历史菜品图（可选工具，默认不启动）
   # ---------------------------------------------------------------------------
   compress:
