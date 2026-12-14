@@ -42,21 +42,35 @@ export function useFavorites() {
   }
 
   /**
+   * 明确收藏一道菜（不判断当前状态，服务端幂等）。
+   * 服务端会同时写 LIKE 反馈并删掉这道菜的「不感兴趣」——收藏就是喜欢，两种状态互斥，
+   * 所以本地只需要把菜补进收藏列表，反馈列表由调用方（useDishState）负责同步。
+   */
+  async function favorite(dish: DishDetail): Promise<void> {
+    if (!requireLogin()) return
+    await apiFetch(`/api/favorites/${dish.id}`, favoriteOkSchema, { method: 'PUT' })
+    if (!isFavorite(dish.id)) dishes.value = [dish, ...dishes.value]
+  }
+
+  /** 明确取消收藏（幂等）：本地同步移除，避免「喜欢」列表还留着已经取消的菜。 */
+  async function unfavorite(dishId: string): Promise<void> {
+    if (!requireLogin()) return
+    await apiFetch(`/api/favorites/${dishId}`, favoriteOkSchema, { method: 'DELETE' })
+    dishes.value = dishes.value.filter((d) => d.id !== dishId)
+  }
+
+  /**
    * 收藏 / 取消收藏（由卡片和详情页共用）。需要登录，未登录会走跳转登录。
    * 成功后本地同步数组，避免整页重新拉取；返回操作后的收藏状态。
    */
   async function toggleFavorite(dish: DishDetail): Promise<boolean> {
     if (!requireLogin()) return false
-    const already = isFavorite(dish.id)
-    const data = await apiFetch(`/api/favorites/${dish.id}`, favoriteOkSchema, {
-      method: already ? 'DELETE' : 'PUT',
-    })
-    if (data.favorite && !already) {
-      dishes.value = [dish, ...dishes.value]
-    } else if (!data.favorite && already) {
-      dishes.value = dishes.value.filter((d) => d.id !== dish.id)
+    if (isFavorite(dish.id)) {
+      await unfavorite(dish.id)
+      return false
     }
-    return data.favorite
+    await favorite(dish)
+    return true
   }
 
   /** 退出登录或切换账号时清空本地收藏，防止上一个账号的数据残留。 */
@@ -65,5 +79,14 @@ export function useFavorites() {
     loaded.value = false
   }
 
-  return { dishes, loaded, loadFavorites, isFavorite, toggleFavorite, clearFavorites }
+  return {
+    dishes,
+    loaded,
+    loadFavorites,
+    isFavorite,
+    favorite,
+    unfavorite,
+    toggleFavorite,
+    clearFavorites,
+  }
 }

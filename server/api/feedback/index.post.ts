@@ -1,5 +1,7 @@
 // 标记菜品反馈：POST /api/feedback（PREF-11 / PREF-12）。
 // DISLIKE = 不感兴趣，7 天内硬排除；LIKE = 喜欢，只做推荐软加权。
+// 「不喜欢」与「收藏（喜欢）」互斥：标记 DISLIKE 时会一并删掉这道菜的收藏，
+// 保证「喜欢列表」和「不感兴趣列表」不会同时出现同一道菜。
 // 需要登录；游客没有账号可以承载这份长期偏好，因此只允许登录用户写入。
 // 用 upsert 而不是 create：重复标记不应报唯一键冲突，而是刷新 7 天窗口。
 
@@ -19,8 +21,9 @@ export default defineEventHandler(async (event) => {
   const action = body.action
   const opposite = action === 'LIKE' ? 'DISLIKE' : 'LIKE'
 
-  // 用事务保证「写入新动作 + 删除相反动作」一起生效：
-  // 否则同一道菜可能同时存在 LIKE 与 DISLIKE，推荐时既加权又排除，行为不可解释。
+  // 用事务保证「写入新动作 + 删除相反动作 + 清掉收藏」一起生效：
+  // 否则同一道菜可能同时存在 LIKE 与 DISLIKE，推荐时既加权又排除，行为不可解释；
+  // 收藏在 UI 上就是「喜欢」，标记「不感兴趣」后若还留在喜欢列表里，用户会看到两种矛盾状态。
   await prisma.$transaction([
     prisma.dishFeedback.upsert({
       where: {
@@ -33,6 +36,9 @@ export default defineEventHandler(async (event) => {
     prisma.dishFeedback.deleteMany({
       where: { userId: user.id, dishId: body.dishId, action: opposite },
     }),
+    ...(action === 'DISLIKE'
+      ? [prisma.favorite.deleteMany({ where: { userId: user.id, dishId: body.dishId } })]
+      : []),
   ])
 
   return assertResponse(

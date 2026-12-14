@@ -60,11 +60,12 @@
 - `useApi.ts`：`apiFetch(url, schema, options)`，请求并用 Zod 校验响应。**所有前端请求都走它**。
 - `useAuth.ts`：`login` / `register` / `logout` / `requireLogin`（未登录跳登录页并带 redirect）。
 - `useCategories.ts`：分类列表共享状态 + `categoryName(id)`，**禁止在页面里再写分类反查**。
-- `useFavorites.ts`：收藏列表、`isFavorite`、`toggleFavorite`、`clearFavorites`。
+- `useFavorites.ts`：收藏列表、`isFavorite`、`favorite` / `unfavorite`（明确设置，不看当前状态）、`toggleFavorite`、`clearFavorites`。**收藏即「喜欢」**：`PUT /api/favorites/:id` 会同时写 LIKE 反馈并清掉 DISLIKE，取消收藏会清掉 LIKE，所以不要在页面里手写「收藏 + 反馈」两步。
 - `useHistory.ts`：`isEatenToday`、`recordEaten`、`clearHistory`。
 - `usePreferences.ts`：口味偏好共享状态，`loadPreference(force?)`、`savePreference(next)`、`clearPreference()`（退出登录时调用）。**偏好页与首页推荐必须复用，禁止页面各存一份。**
 - `useHistoryDays.ts`：推荐去重窗口（天，0/3/7）共享状态，useState 跨页共享 + localStorage 持久化。**「我的」页设置与首页抽签必须复用它。**
-- `useFeedback.ts`：`dislikeDish(dishId)` / `undoDislike(dishId)`，「不感兴趣」的标记与撤销（PREF-11）。**首页与「我的菜」页必须复用，禁止各写一套请求。**
+- `useFeedback.ts`：`items` / `loaded` / `loadFeedback(force?)` / `isDisliked(dishId)` / `dislikeDish(dish)` / `undoDislike(dishId)` / `dropLocal(dishId)` / `clearFeedback()`，「不感兴趣」列表与标记撤销（PREF-11）。共享 useState，首页 / 详情页 / AI 聊天 / 「我的菜」必须复用，禁止各写一套请求。`dropLocal` 只改本地缓存，用在「收藏时服务端已删掉 DISLIKE」之后。
+- `useDishState.ts`：`stateOf(dishId)` / `setState(dish, 'like' | 'dislike' | 'none')`，**「喜欢 / 不喜欢 / 普通」三态的唯一切换入口**（喜欢 = 收藏）。服务端保证两者互斥，这里负责把前端两份缓存一起改掉。**新增涉及口味状态的 UI 必须走它，禁止在页面里手写「先取消收藏再标不喜欢」。**
 - `useRecommendTracking.ts`：`trackImpressions` / `trackClicks` / `trackDine` / `flushRecommendEvents`，推荐效果埋点队列（2s 防抖、满 20 条触发、`pagehide` 兜底），失败静默（TRACK-02/04）。**首页、AI 聊天与 DishCard 必须复用它。**
 - `useSearchHistory.ts`：`history` / `loadSearchHistory` / `rememberSearch` / `clearSearchHistory`，菜品搜索历史存 localStorage（最多 10 条、去重置顶、可清空，SEARCH-01/02）。
 - `useThemeMode.ts`：主题模式（light/dark/auto）共享状态，`isDark` 为生效明暗；app.vue 消费它切 `van-config-provider` 主题与 `<html>` 的 dark 类。**新增页面/组件不要自己读 localStorage 判明暗。**
@@ -82,7 +83,8 @@
 ## 用户端接口 (`server/api/`)
 - `/api/auth/`：`login` / `register` / `logout` / `forgot-password` / `reset-password` / `confirm-email`。找回密码必须走 `authToken.ts` + `mail.ts`，申请接口对不存在的邮箱也返回成功（防枚举），重置成功后自增 `sessionVersion`（AUTH-14）。邮箱换绑确认 `confirm-email` 允许未登录访问，成功后清空 pending 字段、不递增 `sessionVersion`（AUTH-15）。
 - `/api/me/`：`summary.get.ts`（统计）、`profile.get.ts` / `profile.patch.ts`（资料读取与修改；改邮箱只写 `pendingEmail` 并发确认邮件，改手机号只写 `pendingPhone` 并发验证码，均需当前密码，AUTH-15 / AUTH-16）、`phone/confirm.post.ts`（手机验证码确认换绑，AUTH-16）、`password.patch.ts`（改密，校验当前密码并自增 `sessionVersion`）、`index.delete.ts`（账号注销，软删除 + 清会话，AUTH-12）。资料类接口必须先 `requireActiveUser`，响应禁止包含 `passwordHash`。
-- `/api/feedback/`：`index.get.ts`（我的「不感兴趣」列表）、`index.post.ts`（标记不感兴趣，按 `userId + dishId + action` upsert 并刷新 7 天窗口）、`[id].delete.ts`（撤销，幂等硬删除）。均需 `requireActiveUser`；随机推荐与 AI 候选对 7 天内反馈的菜硬排除（PREF-11）。
+- `/api/feedback/`：`index.get.ts`（我的「不感兴趣」列表）、`index.post.ts`（标记不感兴趣，按 `userId + dishId + action` upsert 并刷新 7 天窗口，动作互斥；`DISLIKE` 会在同一事务里删掉这道菜的收藏）、`[id].delete.ts`（撤销，幂等硬删除）。均需 `requireActiveUser`；随机推荐与 AI 候选对 7 天内反馈的菜硬排除（PREF-11）。
+- `/api/favorites/`：`index.get.ts`（收藏列表，也可视为「喜欢」列表）、`[id].put.ts`（收藏；同一事务里写 `LIKE` 反馈参与推荐软加权、删掉 `DISLIKE`）、`[id].delete.ts`（取消收藏；同一事务里删掉 `LIKE` 反馈）。均需 `requireActiveUser`，保证「喜欢」与「不喜欢」互斥（PREF-12）。
 - `/api/tracking/recommend-events.post.ts`：推荐效果埋点批量上报。登录/游客均可（`getOptionalActiveUser`，游客 `userId=null`），单批最多 50 条；按 `eventId` 唯一键 `skipDuplicates` 去重，不存在的 `dishId` 直接丢弃（TRACK-02/03/04）。
 
 ## 前端组件 (`app/components/`)
@@ -93,7 +95,7 @@
 - `/forgot-password`：输入邮箱申请重置链接；无论邮箱是否存在都提示「如果已注册，重置邮件已发送」，开发环境自动跳转到 `devResetUrl`。
 - `/reset-password`：从 URL 读取 `token`，设置新密码（至少 8 位 + 确认密码）；成功后跳登录页，失效/复用提示重新申请。
 - `/preferences`：口味偏好设置（喜欢/不喜欢菜系、忌口过敏原、辣度与价格上限），入口在 `/me`「口味偏好」。三组多选各自带「全选 / 取消全选」工具条（已全选时同一按钮切换为取消全选）。
-- `/me/collection`：「我的菜」页，用两个页签同时管理「喜欢的菜」（收藏列表，复用 `DishCard`）与「不感兴趣」（近 7 天会影响推荐的反馈，可逐条撤销）；入口在 `/me`「喜欢的菜」与「不感兴趣的菜」，用 `?tab=like|dislike` 指定初始页签（PREF-11）。
+- `/me/collection`：「我的菜」页，两个页签展示「喜欢的菜」（收藏列表）与「不感兴趣」，每行带「取消 / 不喜欢」或「撤销 / 喜欢」按钮，可在喜欢、不喜欢、普通三态之间切换（走 `useDishState`）；入口在 `/me`「喜欢 / 不喜欢的菜」，`?tab=like|dislike` 指定初始页签（PREF-11 / PREF-12）。
 - `/me/profile`：个人资料（昵称、手机号、邮箱可改；改邮箱需填当前密码，并向新邮箱发确认邮件，点击链接后才生效；改手机号需填当前密码，并向新号码发短信验证码，输入验证码后才生效；修改密码需当前密码），入口是 `/me` 页头部整块。有待确认的新邮箱/手机号时展示提示条，手机号还展示验证码输入框。保存资料后必须 `session.fetch()` 同步头部昵称与邮箱。
 - `/confirm-email`：邮箱换绑确认页，从 URL 读取 `token` 自动提交确认；展示加载中/成功/失败三态，成功后提示改用新邮箱登录（AUTH-15）。
 - `/me` 注销账号：底部「注销账号」入口，`van-dialog` 二次确认文案必须写明「邮箱/手机号不可再注册、收藏与历史将保留但无法登录」，确认后调 `DELETE /api/me` 并清空本地收藏/历史/偏好缓存。

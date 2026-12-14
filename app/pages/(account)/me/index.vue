@@ -13,6 +13,8 @@ const { session, logout } = useAuth()
 const { clearFavorites } = useFavorites()
 const { clearHistory } = useHistory()
 const { clearPreference } = usePreferences()
+// 「不感兴趣」列表也是按账号存的共享状态，退出/注销时要一起清掉
+const { clearFeedback } = useFeedback()
 // 推荐去重窗口设置与首页抽签共享（useHistoryDays 内部用 useState + localStorage）
 const { historyDays } = useHistoryDays()
 // 主题模式设置：app.vue 消费 isDark 切换全局明暗，这里只管选择
@@ -121,6 +123,7 @@ async function onLogout() {
   clearFavorites()
   clearHistory()
   clearPreference()
+  clearFeedback()
   summary.value = null
 }
 
@@ -138,6 +141,7 @@ async function onDeleteConfirm(action: string): Promise<boolean> {
     clearFavorites()
     clearHistory()
     clearPreference()
+    clearFeedback()
     summary.value = null
     showToast({ message: '账号已注销', type: 'success' })
     router.replace('/')
@@ -234,25 +238,15 @@ function goProfile() {
           <van-icon name="arrow" class="me__row-arrow" />
         </button>
 
-        <!-- 喜欢与不感兴趣合并在同一个「我的菜」页的两个页签里，
-             这里拆成两个入口是为了让「喜欢的菜」在「我的」页里也有明确位置，
-             不用让用户去底部 tabbar 的「收藏」找。?tab= 决定进去先显示哪一份。 -->
-        <button type="button" class="me__row" @click="router.push('/me/collection?tab=like')">
+        <!-- 喜欢与不感兴趣是同一道菜的两种互斥状态，合并成一个入口进同一页用页签切换，
+             用户不用先想「我要找的是哪一份清单」；右侧数字仍展示收藏（喜欢）数量 -->
+        <button type="button" class="me__row" @click="router.push('/me/collection')">
           <van-icon name="star-o" class="me__row-icon" />
           <span class="me__row-main">
-            <span class="me__row-title">喜欢的菜</span>
-            <span class="me__row-label">收藏过的菜，可随时查看或取消</span>
+            <span class="me__row-title">喜欢 / 不喜欢的菜</span>
+            <span class="me__row-label">收藏即喜欢，可在两种状态间切换或恢复普通</span>
           </span>
           <span class="me__row-value">{{ summary.favoriteCount }}</span>
-          <van-icon name="arrow" class="me__row-arrow" />
-        </button>
-
-        <button type="button" class="me__row" @click="router.push('/me/collection?tab=dislike')">
-          <van-icon name="close" class="me__row-icon" />
-          <span class="me__row-main">
-            <span class="me__row-title">不感兴趣的菜</span>
-            <span class="me__row-label">7 天内不再推荐，可随时撤销</span>
-          </span>
           <van-icon name="arrow" class="me__row-arrow" />
         </button>
 

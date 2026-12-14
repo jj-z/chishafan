@@ -1,37 +1,39 @@
 <script setup lang="ts">
-import type { FeedbackItem } from '#shared/schemas/feedback'
-import { feedbackListResultSchema } from '#shared/schemas/feedback'
+import type { DishDetail } from '#shared/schemas/dish'
+import { MEAL_LABELS } from '#shared/utils/dish'
 
-// 「我的菜」（PREF-11）：把「喜欢」与「不感兴趣」两份口味清单放进同一个页面用 tab 切换。
-// 之前只有「不感兴趣的菜」页，想收藏的菜只能从底部「收藏」tab 进，
-// 「我的」页里没有对应入口，管理口味要跑两个地方；合并后一处就能看全。
-// KeepAlive 缓存列表；从详情页收藏或首页标记后切回来会强制刷新，避免看到旧数据。
+// 「我的菜」：把「喜欢」与「不感兴趣」两份清单收进同一个页面的两个页签，每行都能直接切换状态。
+// 之前只有「不感兴趣的菜」页，想看的收藏菜只能从底部「收藏」tab 进，「我的」页里没有入口，
+// 管理口味要跑两个地方；合并后一处就能看全，也能就地互相切换（喜欢 ⇄ 不喜欢 ⇄ 普通）。
+// 状态定义与互斥规则见 useDishState，列表数据来自 useFavorites / useFeedback 的共享状态。
+// KeepAlive 缓存列表；从详情页、首页、AI 聊天切回来会强制刷新，避免看到旧数据。
 
 definePageMeta({ keepalive: true })
 
 usePageSeo({
   title: '我的菜',
-  description: '查看收藏过的菜和标记为不感兴趣的菜，可随时撤销。',
+  description: '查看收藏（喜欢）的菜和标记为不感兴趣的菜，可在两种状态之间切换或恢复为普通。',
 })
 
 const route = useRoute()
 const router = useRouter()
 const { session, requireLogin } = useAuth()
-// 喜欢清单直接复用收藏的共享状态：详情页/卡片刚收藏的菜，这里天然同步
-const { dishes, loaded: favoritesLoaded, loadFavorites } = useFavorites()
-const { undoDislike } = useFeedback()
+const { dishes, loaded: likesLoaded, loadFavorites } = useFavorites()
+const { items, loaded: dislikesLoaded, loadFeedback } = useFeedback()
+const { setState } = useDishState()
+const { categoryName, loadCategories } = useCategories()
 
 type TabKey = 'like' | 'dislike'
 
 /**
  * 当前页签。初始值读地址栏的 ?tab=：
- * 「我的」页的两个入口（喜欢的菜 / 不感兴趣的菜）都指向本页，靠这个参数落到对应清单。
- * 非法值一律回落到「喜欢」，避免手改地址后出现空白页签。
+ * 「我的」页入口指向本页时用这个参数落到对应清单。非法值一律回落到「喜欢」，
+ * 避免手改地址后出现空白页签。
  */
 const activeTab = ref<TabKey>(route.query.tab === 'dislike' ? 'dislike' : 'like')
 
-// 页签与地址栏双向同步：手动切换后把 ?tab= 写回地址，
-// 下次从同一个入口进来仍停在上次看的那一份；用 replace 不额外产生历史记录。
+// 页签与地址栏双向同步：手动切换后把 ?tab= 写回地址，下次从同一入口进来仍停在上次看的那一份；
+// 用 replace 不额外产生历史记录。
 watch(activeTab, (tab) => {
   if (route.query.tab !== tab) router.replace({ query: { ...route.query, tab } })
 })
@@ -43,63 +45,49 @@ watch(
   },
 )
 
-/** 收藏请求进行中：用于首次进入时的整块 loading。 */
-const favoriteLoading = ref(false)
-const items = ref<FeedbackItem[]>([])
-const dislikeLoading = ref(false)
-/** 反馈列表是否成功加载过：区分「还没回来」和「确实为空」，避免首屏闪一下空态。 */
-const dislikeLoaded = ref(false)
-/** 正在撤销的菜品 id：只让被点的那一行转圈，避免整页 loading。 */
-const revokingId = ref<string | null>(null)
+/** 两份清单各自的加载态：页签切换时另一份不该跟着转圈。 */
+const likesLoading = ref(false)
+const dislikesLoading = ref(false)
+/** 正在切换状态的行（菜品 id）：锁住整行按钮，避免连点发出两次相反的请求。 */
+const busyId = ref<string | null>(null)
 
-/**
- * 拉收藏清单。force=true 由 onActivated 传入，保证在详情页刚收藏完切回来能看到最新列表。
- * 失败静默：星标和清单退化成「未收藏」，不该为辅助信息弹错误打断用户。
- */
-async function loadFavoritesList(force = false) {
-  favoriteLoading.value = true
+/** 拉喜欢清单。失败静默：列表退化成空态即可，辅助信息不该弹错打断用户。 */
+async function loadLikes(force = false) {
+  likesLoading.value = true
   try {
     await loadFavorites(force)
   } catch {
-    // 忽略：空态文案仍然可用，用户可以下拉/切页签后再试
+    // 忽略：下面的空态文案仍然可用
   } finally {
-    favoriteLoading.value = false
+    likesLoading.value = false
   }
 }
 
-/** 拉「不感兴趣」清单。服务端只返回 DISLIKE 且一次给全，所以不分页。 */
-async function loadDislikes() {
-  if (!session.loggedIn.value) {
-    items.value = []
-    dislikeLoaded.value = false
-    return
-  }
-  dislikeLoading.value = true
+/** 拉不感兴趣清单。这是本页的主内容之一，失败要给用户明确提示。 */
+async function loadDislikes(force = false) {
+  dislikesLoading.value = true
   try {
-    const data = await apiFetch('/api/feedback', feedbackListResultSchema)
-    items.value = data.items
-    dislikeLoaded.value = true
+    await loadFeedback(force)
   } catch (err: unknown) {
     showToast((err as Error).message || '加载失败，请稍后再试')
   } finally {
-    dislikeLoading.value = false
+    dislikesLoading.value = false
   }
 }
 
 /**
- * 两份清单一起拉。两个页签的数据量都很小，一次并行取回比「切到页签才加载」简单，
- * 切换时也不会再闪一次 loading。
+ * 两份清单一起拉。数据量都很小，并行取回比「切到页签才加载」简单，
+ * 切换时的按钮选中态也不会出现延迟。
  */
 function loadAll(force = false) {
-  if (!session.loggedIn.value) {
-    items.value = []
-    dislikeLoaded.value = false
-    return Promise.resolve()
-  }
-  return Promise.all([loadFavoritesList(force), loadDislikes()])
+  if (!session.loggedIn.value) return Promise.resolve()
+  return Promise.all([loadLikes(force), loadDislikes(force)])
 }
 
-onMounted(() => loadAll())
+onMounted(() => {
+  loadCategories().catch(() => {})
+  loadAll()
+})
 
 // KeepAlive 下从别的页面切回本页时强制刷新；首次激活时 onMounted 已经请求过，跳过避免重复
 let firstActivation = true
@@ -112,20 +100,28 @@ onActivated(() => {
 })
 
 /**
- * 撤销一条「不感兴趣」：接口幂等，成功后直接从列表移除，不整页重拉。
- * 撤销后这道菜会立即回到推荐池，不需要额外操作。
+ * 切换某道菜的状态（喜欢 / 不喜欢 / 普通）。
+ * 三态互斥由服务端保证（收藏会清掉 DISLIKE，DISLIKE 会清掉收藏），这里只管调用与提示。
+ * 切换成功后这一行会自己从当前页签消失、出现在另一个页签里——列表由共享状态驱动。
  */
-async function revoke(dishId: string) {
-  if (revokingId.value) return
-  revokingId.value = dishId
+async function switchState(dish: DishDetail, next: 'like' | 'dislike' | 'none') {
+  if (busyId.value) return
+  busyId.value = dish.id
   try {
-    await undoDislike(dishId)
-    items.value = items.value.filter((item) => item.dish.id !== dishId)
-    showToast('已撤销，这道菜会重新出现在推荐里')
+    const result = await setState(dish, next)
+    // 未登录时状态不会变（composable 内部已跳登录页），不要提示成功
+    if (result !== next) return
+    showToast(
+      next === 'like'
+        ? '已喜欢，可在「喜欢」页签查看'
+        : next === 'dislike'
+          ? '已标记不感兴趣，7 天内不再推荐'
+          : '已恢复为普通菜品',
+    )
   } catch (err: unknown) {
-    showToast((err as Error).message || '撤销失败，请稍后再试')
+    showToast((err as Error).message || '操作失败，请稍后再试')
   } finally {
-    revokingId.value = null
+    busyId.value = null
   }
 }
 </script>
@@ -138,7 +134,7 @@ async function revoke(dishId: string) {
     <div class="collection__body">
       <!-- 游客：两份清单都要登录才有数据，直接给登录入口，不渲染两个空页签 -->
       <div v-if="!session.loggedIn.value" class="collection__empty">
-        <p class="collection__empty-text">登录后查看收藏的菜和不感兴趣的菜</p>
+        <p class="collection__empty-text">登录后查看喜欢的菜和不感兴趣的菜</p>
         <van-button block class="app-btn app-btn--solid collection__action" @click="requireLogin">
           去登录
         </van-button>
@@ -154,20 +150,43 @@ async function revoke(dishId: string) {
       >
         <van-tab name="like" :title="dishes.length ? `喜欢的菜 ${dishes.length}` : '喜欢的菜'">
           <van-loading
-            v-if="favoriteLoading && !favoritesLoaded"
+            v-if="likesLoading && !likesLoaded"
             class="collection__loading"
             type="spinner"
             color="var(--app-color-primary)"
           />
 
-          <!-- 复用全局 DishCard：和收藏页、菜品库是同一张卡片，星标点一下就能取消收藏 -->
-          <div v-else-if="dishes.length" class="collection__list">
-            <DishCard v-for="dish in dishes" :key="dish.id" :dish="dish" />
+          <div v-else-if="dishes.length" class="app-card collection__card">
+            <div v-for="dish in dishes" :key="dish.id" class="collection__row">
+              <!-- 点菜名进详情页看做法；状态操作走右侧按钮，@click.stop 避免误跳 -->
+              <div class="collection__info" @click="router.push(`/dishes/${dish.id}`)">
+                <p class="collection__name">{{ dish.name }}</p>
+                <p class="collection__meta">
+                  {{ categoryName(dish.categoryId) }} · {{ MEAL_LABELS[dish.mealType] }}
+                </p>
+              </div>
+              <div class="collection__ops">
+                <van-button
+                  class="app-btn app-btn--outline-neutral collection__op"
+                  :disabled="busyId !== null"
+                  @click.stop="switchState(dish, 'none')"
+                >
+                  取消
+                </van-button>
+                <van-button
+                  class="app-btn app-btn--outline-danger collection__op"
+                  :disabled="busyId !== null"
+                  @click.stop="switchState(dish, 'dislike')"
+                >
+                  不喜欢
+                </van-button>
+              </div>
+            </div>
           </div>
 
           <!-- 空态不用 van-empty 的灰色插画，改成一句说明 + 一个行动入口，和整页纸张语言一致 -->
           <div v-else class="collection__empty">
-            <p class="collection__empty-text">还没有收藏，去菜品库发现喜欢的菜吧</p>
+            <p class="collection__empty-text">还没有喜欢的菜，去菜品库发现喜欢的菜吧</p>
             <NuxtLink to="/dishes" class="app-btn app-btn--outline-primary collection__action">
               去逛逛菜品库
             </NuxtLink>
@@ -178,10 +197,10 @@ async function revoke(dishId: string) {
           name="dislike"
           :title="items.length ? `不感兴趣 ${items.length}` : '不感兴趣'"
         >
-          <p class="collection__tip">标记后 7 天内不再推荐这道菜，随时可以在这里撤销。</p>
+          <p class="collection__tip">标记后 7 天内不再推荐这道菜，随时可以在这里撤销或改成喜欢。</p>
 
           <van-loading
-            v-if="dislikeLoading && !dislikeLoaded"
+            v-if="dislikesLoading && !dislikesLoaded"
             class="collection__loading"
             type="spinner"
             color="var(--app-color-primary)"
@@ -191,20 +210,28 @@ async function revoke(dishId: string) {
             <!-- 一行一条记录，整组共用一张奶油卡片，靠 1px 分割线分界 -->
             <div v-if="items.length" class="app-card collection__card">
               <div v-for="item in items" :key="item.dish.id" class="collection__row">
-                <div class="collection__info">
+                <div class="collection__info" @click="router.push(`/dishes/${item.dish.id}`)">
                   <p class="collection__name">{{ item.dish.name }}</p>
                   <p class="collection__meta">
                     反馈于 {{ item.createdAt.slice(0, 10) }}，7 天内不再出现在推荐里
                   </p>
                 </div>
-                <van-button
-                  class="app-btn app-btn--outline-primary collection__revoke"
-                  :loading="revokingId === item.dish.id"
-                  :disabled="revokingId !== null"
-                  @click.stop="revoke(item.dish.id)"
-                >
-                  撤销
-                </van-button>
+                <div class="collection__ops">
+                  <van-button
+                    class="app-btn app-btn--outline-neutral collection__op"
+                    :disabled="busyId !== null"
+                    @click.stop="switchState(item.dish, 'none')"
+                  >
+                    撤销
+                  </van-button>
+                  <van-button
+                    class="app-btn app-btn--outline-primary collection__op"
+                    :disabled="busyId !== null"
+                    @click.stop="switchState(item.dish, 'like')"
+                  >
+                    喜欢
+                  </van-button>
+                </div>
               </div>
             </div>
 
@@ -236,29 +263,23 @@ async function revoke(dishId: string) {
     margin: 48px 0;
   }
 
-  &__list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding-top: 12px;
-  }
-
   &__tip {
-    margin: 12px 2px 16px;
+    margin: 12px 2px 12px;
     font-size: 12px;
     line-height: 1.6;
     color: var(--app-color-text-secondary);
   }
 
   &__card {
+    margin-top: 12px;
     overflow: hidden;
   }
 
   &__row {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 12px 14px;
+    gap: 10px;
+    padding: 10px 12px;
 
     // 用相邻兄弟画分割线，最后一行不会多出一条悬空的线
     & + & {
@@ -269,6 +290,11 @@ async function revoke(dishId: string) {
   &__info {
     flex: 1;
     min-width: 0;
+    cursor: pointer;
+
+    &:active {
+      opacity: 0.6;
+    }
   }
 
   &__name {
@@ -282,18 +308,28 @@ async function revoke(dishId: string) {
   }
 
   &__meta {
-    margin: 4px 0 0;
+    margin: 3px 0 0;
+    overflow: hidden;
     font-size: 11px;
     line-height: 1.5;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--app-color-text-secondary);
   }
 
-  // 行内按钮必须比通用 .app-btn 矮：46px 的行内按钮会把每一行撑成一大块
-  &__revoke {
+  // 两个状态操作并排。按钮要比通用 .app-btn 矮一档，
+  // 否则 46px 的行内按钮会把每一行撑成一大块，一屏只看得到三四条
+  &__ops {
+    display: flex;
     flex: none;
-    height: 32px;
-    padding: 0 14px;
-    font-size: 13px;
+    gap: 6px;
+  }
+
+  &__op {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+    letter-spacing: 0;
   }
 
   &__empty {

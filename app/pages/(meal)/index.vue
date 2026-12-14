@@ -20,8 +20,9 @@ const { isEatenToday, loadEatenToday, recordEaten } = useHistory()
 const { loadFavorites } = useFavorites()
 // 去重窗口在「我的」页设置，这里只读取共享值参与抽签
 const { historyDays } = useHistoryDays()
-// 「不感兴趣」落库后 7 天内由服务端排除，本地同时补进 excludeIds，保证下一次抽签立即生效（PREF-11）
-const { dislikeDish } = useFeedback()
+// 「不感兴趣」落库后 7 天内由服务端排除，本地同时补进 excludeIds，保证下一次抽签立即生效（PREF-11）；
+// 走 useDishState 统一切换，顺带把这道菜的收藏（喜欢）清掉，两个列表不会同时留着它
+const { setState } = useDishState()
 // 推荐效果埋点：结果展示记 IMPRESSION、点开卡片由 DishCard 记 CLICK、「就吃它」记 DINE（TRACK-01）
 const { trackImpressions, trackDine } = useRecommendTracking()
 const router = useRouter()
@@ -149,11 +150,14 @@ async function eatIt() {
  */
 async function submitDislike(dishId: string) {
   if (!result.value || disliking.value) return
+  // 用 id 反查整道菜：切换状态要 dish 对象，才能把它补进/移出本地列表
+  const target = result.value.dishes.find((d) => d.id === dishId)
+  if (!target) return
   disliking.value = true
   try {
-    // 未登录时 dislikeDish 会跳登录页并返回 false，这里直接终止，不改动当前结果
-    const ok = await dislikeDish(dishId)
-    if (!ok) return
+    // 未登录时会跳登录页并保持原状态，这里直接终止，不改动当前结果
+    const next = await setState(target, 'dislike')
+    if (next !== 'dislike') return
 
     const meal = result.value
     const rest = meal.dishes.filter((d) => d.id !== dishId)
