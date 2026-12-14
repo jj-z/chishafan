@@ -64,7 +64,7 @@
 - `useHistory.ts`：`isEatenToday`、`recordEaten`、`clearHistory`。
 - `usePreferences.ts`：口味偏好共享状态，`loadPreference(force?)`、`savePreference(next)`、`clearPreference()`（退出登录时调用）。**偏好页与首页推荐必须复用，禁止页面各存一份。**
 - `useHistoryDays.ts`：推荐去重窗口（天，0/3/7）共享状态，useState 跨页共享 + localStorage 持久化。**「我的」页设置与首页抽签必须复用它。**
-- `useFeedback.ts`：`dislikeDish(dishId)` / `undoDislike(dishId)`，「不感兴趣」的标记与撤销（PREF-11）。**首页与反馈管理页必须复用，禁止各写一套请求。**
+- `useFeedback.ts`：`dislikeDish(dishId)` / `undoDislike(dishId)`，「不感兴趣」的标记与撤销（PREF-11）。**首页与「我的菜」页必须复用，禁止各写一套请求。**
 - `useRecommendTracking.ts`：`trackImpressions` / `trackClicks` / `trackDine` / `flushRecommendEvents`，推荐效果埋点队列（2s 防抖、满 20 条触发、`pagehide` 兜底），失败静默（TRACK-02/04）。**首页、AI 聊天与 DishCard 必须复用它。**
 - `useSearchHistory.ts`：`history` / `loadSearchHistory` / `rememberSearch` / `clearSearchHistory`，菜品搜索历史存 localStorage（最多 10 条、去重置顶、可清空，SEARCH-01/02）。
 - `useThemeMode.ts`：主题模式（light/dark/auto）共享状态，`isDark` 为生效明暗；app.vue 消费它切 `van-config-provider` 主题与 `<html>` 的 dark 类。**新增页面/组件不要自己读 localStorage 判明暗。**
@@ -93,7 +93,7 @@
 - `/forgot-password`：输入邮箱申请重置链接；无论邮箱是否存在都提示「如果已注册，重置邮件已发送」，开发环境自动跳转到 `devResetUrl`。
 - `/reset-password`：从 URL 读取 `token`，设置新密码（至少 8 位 + 确认密码）；成功后跳登录页，失效/复用提示重新申请。
 - `/preferences`：口味偏好设置（喜欢/不喜欢菜系、忌口过敏原、辣度与价格上限），入口在 `/me`「口味偏好」。三组多选各自带「全选 / 取消全选」工具条（已全选时同一按钮切换为取消全选）。
-- `/me/feedback`：「不感兴趣的菜」管理页，列出近 7 天会影响推荐的反馈，可逐条撤销；入口在 `/me`「不感兴趣的菜」（PREF-11）。
+- `/me/collection`：「我的菜」页，用两个页签同时管理「喜欢的菜」（收藏列表，复用 `DishCard`）与「不感兴趣」（近 7 天会影响推荐的反馈，可逐条撤销）；入口在 `/me`「喜欢的菜」与「不感兴趣的菜」，用 `?tab=like|dislike` 指定初始页签（PREF-11）。
 - `/me/profile`：个人资料（昵称、手机号、邮箱可改；改邮箱需填当前密码，并向新邮箱发确认邮件，点击链接后才生效；改手机号需填当前密码，并向新号码发短信验证码，输入验证码后才生效；修改密码需当前密码），入口是 `/me` 页头部整块。有待确认的新邮箱/手机号时展示提示条，手机号还展示验证码输入框。保存资料后必须 `session.fetch()` 同步头部昵称与邮箱。
 - `/confirm-email`：邮箱换绑确认页，从 URL 读取 `token` 自动提交确认；展示加载中/成功/失败三态，成功后提示改用新邮箱登录（AUTH-15）。
 - `/me` 注销账号：底部「注销账号」入口，`van-dialog` 二次确认文案必须写明「邮箱/手机号不可再注册、收藏与历史将保留但无法登录」，确认后调 `DELETE /api/me` 并清空本地收藏/历史/偏好缓存。

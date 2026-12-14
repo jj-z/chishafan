@@ -15,6 +15,9 @@ usePageSeo({
 })
 
 const { loadCategories, categories } = useCategories()
+// 列表与空结果兜底都用 DishCard 展示收藏星标，进页面先把收藏列表补上，
+// 否则直接刷新菜品库时星标全是未收藏（收藏状态只存在 useFavorites 的共享列表里）
+const { loadFavorites } = useFavorites()
 // 最近搜索词：本机 localStorage，最多 10 条（P2-10）
 const { history, loadSearchHistory, rememberSearch, clearSearchHistory } = useSearchHistory()
 
@@ -145,6 +148,8 @@ function onPickCategory(categoryId: string) {
 onMounted(() => {
   loadCategories()
   loadSearchHistory()
+  // 收藏失败不影响浏览菜品，静默处理：星标按未收藏展示即可
+  loadFavorites().catch(() => {})
 })
 
 // 切分类后从第一页重来，否则会出现“当前页没有数据”的空列表

@@ -15,6 +15,9 @@ usePageSeo({
 
 const { loadCategories, categories } = useCategories()
 const { isEatenToday, loadEatenToday, recordEaten } = useHistory()
+// 推荐结果里的菜品卡片要显示收藏星标，收藏列表必须在这里先拉一次：
+// 只看首页不点收藏页时本地列表还是空的，刷新后所有星标都会变成未收藏
+const { loadFavorites } = useFavorites()
 // 去重窗口在「我的」页设置，这里只读取共享值参与抽签
 const { historyDays } = useHistoryDays()
 // 「不感兴趣」落库后 7 天内由服务端排除，本地同时补进 excludeIds，保证下一次抽签立即生效（PREF-11）
@@ -97,6 +100,8 @@ async function draw() {
 onMounted(() => {
   loadCategories()
   loadEatenToday()
+  // 收藏列表失败不影响抽签主流程，静默即可（星标退化成未收藏，不带错误提示打扰用户）
+  loadFavorites().catch(() => {})
   draw()
 })
 

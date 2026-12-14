@@ -8,7 +8,7 @@ import { MEAL_LABELS, ROLE_LABELS } from '#shared/utils/dish'
 
 const route = useRoute()
 const router = useRouter()
-const { isFavorite, toggleFavorite } = useFavorites()
+const { isFavorite, toggleFavorite, loadFavorites } = useFavorites()
 const { isEatenToday, recordEaten, loadEatenToday } = useHistory()
 const { categoryName, loadCategories } = useCategories()
 const { dislikeDish } = useFeedback()
@@ -44,6 +44,11 @@ onMounted(() => {
   load()
   loadCategories()
   loadEatenToday()
+  // 收藏状态不是详情接口返回的字段，而是查 useFavorites 里的共享列表。
+  // 直接刷新详情页时这份列表还是空的，按钮会误显示成「收藏」，所以进页面就补拉一次；
+  // 已经加载过（从收藏页/首页点进来的）由 composable 内部的 loaded 标记短路，不会重复请求。
+  // 失败静默：收藏状态只是辅助信息，拉不到时按未收藏展示，不打断菜品内容的浏览。
+  loadFavorites().catch(() => {})
 })
 
 const favorite = computed(() => (dish.value ? isFavorite(dish.value.id) : false))
@@ -300,17 +305,22 @@ async function onDislike() {
     backdrop-filter: blur(10px);
   }
 
-  // 收藏和不感兴趣都是次要动作，给固定宽度避免抢占「就吃它」主 CTA
-  &__fav {
-    flex: 0 0 88px;
-  }
-
+  // 收藏和不感兴趣都是次要动作，但宽度不能写死：
+  // 原来的 flex-basis 88px 在窄屏上装不下「★ + 已收藏」，文字被挤成「已收 / 藏」两行，
+  // 一排按钮高度也跟着不齐。改成 flex: 0 0 auto + nowrap，让宽度由内容决定，
+  // 「就吃它」再用 flex: 1 吃掉剩余空间，三种屏宽下都不会换行。
+  &__fav,
   &__dislike {
-    flex: 0 0 96px;
+    flex: 0 0 auto;
+    min-width: 92px;
+    padding: 0 12px;
+    white-space: nowrap;
   }
 
   &__eat {
     flex: 1;
+    min-width: 0;
+    white-space: nowrap;
   }
 
   &__loading {

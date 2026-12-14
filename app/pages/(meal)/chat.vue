@@ -49,6 +49,8 @@ const listRef = ref<HTMLElement | null>(null)
 const router = useRouter()
 // AI 推荐结果的曝光埋点；点击由 DishCard 传 track-source 上报（TRACK-01）。
 const { trackImpressions } = useRecommendTracking()
+// 历史消息里的菜品卡片需要知道收藏状态，进页面补拉一次收藏列表（已加载过则由 composable 短路）
+const { loadFavorites } = useFavorites()
 
 // id 必须单调递增：useState 里可能还留着上一次离开页面时的消息，
 // 组件重新 setup 时从现有最大 id 继续，避免 key 冲突。
@@ -104,7 +106,12 @@ watch(
   { deep: true },
 )
 
-onMounted(restoreMessages)
+onMounted(() => {
+  restoreMessages()
+  // 恢复出来的推荐卡片要显示正确的收藏星标，而收藏列表只存在 useFavorites 的共享状态里；
+  // 直接刷新聊天页时这份状态是空的，不补拉就会把所有已收藏的菜显示成未收藏。
+  loadFavorites().catch(() => {})
+})
 
 const suggestions = [
   '今天想吃点辣的',

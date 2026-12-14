@@ -234,7 +234,20 @@ function goProfile() {
           <van-icon name="arrow" class="me__row-arrow" />
         </button>
 
-        <button type="button" class="me__row" @click="router.push('/me/feedback')">
+        <!-- 喜欢与不感兴趣合并在同一个「我的菜」页的两个页签里，
+             这里拆成两个入口是为了让「喜欢的菜」在「我的」页里也有明确位置，
+             不用让用户去底部 tabbar 的「收藏」找。?tab= 决定进去先显示哪一份。 -->
+        <button type="button" class="me__row" @click="router.push('/me/collection?tab=like')">
+          <van-icon name="star-o" class="me__row-icon" />
+          <span class="me__row-main">
+            <span class="me__row-title">喜欢的菜</span>
+            <span class="me__row-label">收藏过的菜，可随时查看或取消</span>
+          </span>
+          <span class="me__row-value">{{ summary.favoriteCount }}</span>
+          <van-icon name="arrow" class="me__row-arrow" />
+        </button>
+
+        <button type="button" class="me__row" @click="router.push('/me/collection?tab=dislike')">
           <van-icon name="close" class="me__row-icon" />
           <span class="me__row-main">
             <span class="me__row-title">不感兴趣的菜</span>
