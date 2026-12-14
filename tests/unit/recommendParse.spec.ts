@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   matchCandidateByName,
   normalizeName,
+  normalizeRecommendArgs,
   parseDishMarker,
   parseSpicyCap,
   stripInternalIds,
@@ -93,6 +94,67 @@ describe('parseSpicyCap', () => {
     expect(parseSpicyCap('明天带孩子吃什么好')).toBeUndefined()
     expect(parseSpicyCap('想吃点辣的')).toBeUndefined()
     expect(parseSpicyCap('来点特辣')).toBeUndefined()
+  })
+})
+
+describe('normalizeRecommendArgs', () => {
+  it('丢弃空字符串 keyword，避免触发 min(1) 校验失败', () => {
+    const out = normalizeRecommendArgs({ keyword: '', mealType: 'DINNER' }) as Record<
+      string,
+      unknown
+    >
+    expect(out).not.toHaveProperty('keyword')
+    expect(out.mealType).toBe('DINNER')
+  })
+
+  it('丢弃全空白 keyword', () => {
+    const out = normalizeRecommendArgs({ keyword: '   ', mealType: 'DINNER' }) as Record<
+      string,
+      unknown
+    >
+    expect(out).not.toHaveProperty('keyword')
+  })
+
+  it('保留非空 keyword', () => {
+    const out = normalizeRecommendArgs({ keyword: '清淡', mealType: 'DINNER' }) as Record<
+      string,
+      unknown
+    >
+    expect(out.keyword).toBe('清淡')
+  })
+
+  it('把数字字符串 limit 转成 number', () => {
+    const out = normalizeRecommendArgs({ limit: '3', mealType: 'LUNCH' }) as Record<
+      string,
+      unknown
+    >
+    expect(out.limit).toBe(3)
+    expect(typeof out.limit).toBe('number')
+  })
+
+  it('丢弃非法 limit（让 optional 兜底，不致整体失败）', () => {
+    const out = normalizeRecommendArgs({ limit: 'abc', mealType: 'LUNCH' }) as Record<
+      string,
+      unknown
+    >
+    expect(out).not.toHaveProperty('limit')
+    expect(out.mealType).toBe('LUNCH')
+  })
+
+  it('未知字段原样保留，交给 zod 默认忽略，而不是让整轮推荐失败', () => {
+    const out = normalizeRecommendArgs({
+      keyword: '辣',
+      mealType: 'DINNER',
+      city: '广州',
+    }) as Record<string, unknown>
+    expect(out.city).toBe('广州')
+    expect(out.keyword).toBe('辣')
+  })
+
+  it('非对象输入原样返回，不抛错', () => {
+    expect(normalizeRecommendArgs(null)).toBeNull()
+    expect(normalizeRecommendArgs('oops')).toBe('oops')
+    expect(normalizeRecommendArgs(42)).toBe(42)
   })
 })
 

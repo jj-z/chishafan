@@ -60,6 +60,44 @@ export function parseSpicyCap(message: string): number | undefined {
 }
 
 /**
+ * 清洗模型传给 recommend_dishes 的参数，避免一次「手抖」搞挂整轮推荐。
+ *
+ * 实测 glm-4-flash 约 20% 的概率会传 `keyword: ""`（没有筛选意图时给了空串），
+ * 也可能多塞一个 schema 里没声明的字段。这些都属于「无害的多余输入」：
+ * - 空 keyword 等于「不按关键词筛选」，直接丢弃，让 zod 的 optional 兜底；
+ * - limit 传成数字字符串（如 "3"）时转回 number，传成非法值时丢弃；
+ * - 未知字段原样保留，交给 zod 默认行为（忽略）——多一个无关参数不该让用户啥也得不到。
+ *
+ * 返回值仍是 unknown，交给调用方用 zod 再校验一次，保证类型安全。
+ */
+export function normalizeRecommendArgs(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === 'keyword') {
+      // 空串或全空白视为没有关键词，丢弃而不是报错。
+      if (typeof value === 'string' && value.trim() === '') continue
+      out[key] = value
+      continue
+    }
+    if (key === 'limit') {
+      if (typeof value === 'number') {
+        out[key] = value
+        continue
+      }
+      // 模型偶尔把数字写成字符串，只接受纯数字串，其它情况丢弃让 optional 兜底。
+      if (typeof value === 'string' && /^\d+$/.test(value)) {
+        out[key] = Number(value)
+        continue
+      }
+      continue
+    }
+    out[key] = value
+  }
+  return out
+}
+
+/**
  * 兜底清洗正文里残留的内部 id（如回复里出现「d15 螺蛳粉」）。
  * 理论上模型现在看不到 id，但历史对话内容或模型自行编造仍可能带上；
  * 长 id 优先替换，避免 d1 把 d15 拆成半截。

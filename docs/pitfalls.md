@@ -81,3 +81,8 @@
 - **现象**：`/api/dishes/random` 500，日志为 `对于枚举"DishFeedbackAction"的输入值无效: "LIKE"`。
 - **原因**：代码已引用新枚举值，但目标库还没执行对应迁移；PostgreSQL 在解析 `'LIKE'::"DishFeedbackAction"` 时直接报错。
 - **解决**：只做比较时用 `f."action"::text = 'LIKE'`，迁移前后都能工作；需要真正写入枚举值的能力时，必须先执行迁移。
+
+## 17. LLM 工具参数用 `.strict()` 硬校验会把整轮推荐搞挂
+- **现象**：AI 推荐气泡显示「未完成：推荐工具参数不合法」，用户拿不到任何菜，偶发（约 1/5 请求）。
+- **原因**：`recommendArgs` 用 `z.string().trim().min(1)` 校验 `keyword`，但 glm-4-flash 在没有筛选意图时会传 `keyword: ""`；`.strict()` 还会因为模型多塞一个 schema 外字段而整体失败。一次参数手抖 = 整轮推荐作废。
+- **解决**：工具层先过 `normalizeRecommendArgs`（空 keyword 丢弃、数字字符串 limit 转回 number、未知字段放行），再用非 `.strict()` 的 zod 校验；同时在 skill.md 里提醒模型「没有关键词就不要传该字段」。硬约束（辣度、忌口）仍严格校验，但「无害的多余输入」要容错。

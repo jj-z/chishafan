@@ -12,6 +12,7 @@ import { getWeatherByCity, regionCuisineHint, weatherMealHint } from './ambient'
 import { prisma } from './db'
 import { searchKnowledge } from './knowledge'
 import type { RecommendContext } from './recommend'
+import { normalizeRecommendArgs } from './recommendParse'
 
 /** 一次工具执行可用的上下文，由 /api/recommend 组装后传入。 */
 export interface ToolContext {
@@ -52,13 +53,13 @@ const weatherArgs = z.object({ city: z.string().trim().min(1).max(30).optional()
 /** 位置工具不需要参数：用户位置在请求上下文里已经解析好了（ambient）。 */
 const locationArgs = z.object({}).strict()
 
-const recommendArgs = z
-  .object({
-    limit: z.number().int().min(1).max(12).optional(),
-    mealType: z.enum(['BREAKFAST', 'LUNCH', 'DINNER', 'ANY']).optional(),
-    keyword: z.string().trim().min(1).max(30).optional(),
-  })
-  .strict()
+const recommendArgs = z.object({
+  limit: z.number().int().min(1).max(12).optional(),
+  mealType: z.enum(['BREAKFAST', 'LUNCH', 'DINNER', 'ANY']).optional(),
+  keyword: z.string().trim().min(1).max(30).optional(),
+})
+// 刻意不 .strict()：模型偶尔多塞一个 schema 外的字段（或空 keyword 已被 normalize 丢弃），
+// 未知字段由 zod 默认忽略，而不是让整轮推荐失败。白名单内的字段仍严格校验类型与取值。
 
 const knowledgeArgs = z.object({ query: z.string().trim().min(1).max(200) }).strict()
 
@@ -293,7 +294,8 @@ function composeMeal(
 }
 
 function runRecommendDishes(args: unknown, ctx: ToolContext): ToolOutcome {
-  const parsed = recommendArgs.safeParse(args)
+  // 先容错清洗：空 keyword / 数字字符串 limit / 多余字段都不该让整轮推荐失败。
+  const parsed = recommendArgs.safeParse(normalizeRecommendArgs(args))
   if (!parsed.success) return { ok: false, error: '推荐工具参数不合法' }
 
   const { mealType, keyword } = parsed.data
