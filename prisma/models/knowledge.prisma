@@ -70,3 +70,26 @@ model RagMissLog {
   @@index([createdAt])
   @@map("rag_miss_logs")
 }
+
+// 同日同问题的答案缓存：同一主体当天再问一模一样的问题（含相同历史）时直接复用，
+// 不再调模型。只缓存「带菜品」的结果——时间/天气类回答随时会变，不能缓存。
+model AiAnswerCache {
+  id String @id @default(cuid())
+  // sha256(主体 + 归一化问题 + 历史摘要)：只有请求完全相同才命中，避免串答案。
+  cacheKey String
+  // 与 ai_usage_daily 同一套自然日口径：跨天自然失效，不需要额外 TTL 字段。
+  day      String
+
+  text          String
+  // 只存菜品 id，命中后仍回查数据库组装，缓存过期不会返回已下架的菜。
+  dishIds       String
+  mealLabel     String?
+  grounded      Boolean @default(false)
+  knowledgeMiss Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  @@unique([cacheKey, day])
+  @@index([day])
+  @@map("ai_answer_cache")
+}

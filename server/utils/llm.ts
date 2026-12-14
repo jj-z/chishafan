@@ -13,7 +13,8 @@ export interface LlmConfig {
   baseUrl: string
   apiKey: string
   model: string
-  /** 整次请求（含流式生成）的总超时。glm-4-flash 生成 300 token 通常 10s 内，30s 是宽松兜底。 */
+  /** 整次请求（含流式生成）的总超时。glm-4-flash 生成 300 token 通常 10s 内，
+   *  但高热时段偶发 20s+，30s 会把一次正常推荐直接截断成超时错误，45s 留出抖动余量。 */
   timeoutMs: number
 }
 
@@ -61,7 +62,7 @@ export function getLlmConfig(): LlmConfig {
   if (!apiKey) {
     throw new Error('AI 服务尚未配置：请在服务端 .env 中填写 NUXT_LLM_API_KEY')
   }
-  return { baseUrl, apiKey, model, timeoutMs: 30_000 }
+  return { baseUrl, apiKey, model, timeoutMs: 45_000 }
 }
 
 /** 把上游的各种失败翻译成用户能看懂的中文提示。上游原始报错留在服务端日志里排查。 */
@@ -142,7 +143,8 @@ async function attemptStream(
         stream: true,
         // 温度取 0.8：美食推荐需要一点多样性，但太高会开始胡编候选之外的菜。
         temperature: 0.8,
-        max_tokens: 800,
+        // 正文要求不超过 220 字（约 350 token），500 足够且能防住「越写越长」烧额度。
+        max_tokens: 500,
       }),
       signal,
     })

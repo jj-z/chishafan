@@ -19,8 +19,9 @@ import { getLlmConfig } from '../utils/llm'
 import { loadRecommendContext, toAmbientDto } from '../utils/recommend'
 import { consumeAiQuota } from '../utils/rateLimit'
 import { parseDishMarker, parseSpicyCap, detectOffTopic } from '../utils/recommendParse'
+import { buildAnswerCacheKey, isRefreshIntent } from '../utils/answerCache'
 import { chargeTokens, getTokenQuota, quotaSubject, registerAiRequest } from '../utils/tokenQuota'
-import { tokenLimitFor } from '../utils/quotaMath'
+import { quotaDay, tokenLimitFor } from '../utils/quotaMath'
 import type { ToolContext } from '../utils/tools'
 import { validateBody } from '../utils/validate'
 
@@ -60,14 +61,25 @@ function toUserFacingError(err: unknown): string {
 }
 
 /**
- * 把一次 AI 调用的结果落库（P2-12 看板的失败率与平均耗时依赖它）。
+ * 把一次 AI 调用的结果落库（P2-12 看板的失败率、平均耗时与单次成本依赖它）。
  * 写日志失败只告警、不影响已经发给用户的结果，所以不 await、单独 catch。
- * 不记录用户问题与模型输出，只留指标与截断后的错误文本。
+ * 不记录用户问题与模型输出，只留指标、token 数与截断后的错误文本。
  */
-function recordAiCall(ok: boolean, durationMs: number, error?: string): void {
+function recordAiCall(
+  ok: boolean,
+  durationMs: number,
+  error?: string,
+  tokens?: { promptTokens: number; completionTokens: number },
+): void {
   void prisma.aiCallLog
     .create({
-      data: { ok, durationMs, error: error ? error.slice(0, 500) : null },
+      data: {
+        ok,
+        durationMs,
+        error: error ? error.slice(0, 500) : null,
+        promptTokens: tokens?.promptTokens ?? 0,
+        completionTokens: tokens?.completionTokens ?? 0,
+      },
     })
     .catch((err: unknown) => {
       console.warn(
@@ -245,6 +257,9 @@ export default defineEventHandler(async (event) => {
   let candidateCount = 0
   let agentSteps = 0
   let usedTokens = 0
+  // 分开累计输入/输出：ai_call_logs 要存这两列，才能算单次成本构成。
+  let usedPromptTokens = 0
+  let usedCompletionTokens = 0
 
   try {
     const config = getLlmConfig()
@@ -266,6 +281,8 @@ export default defineEventHandler(async (event) => {
     let remaining = initialQuota.remaining
     const onUsage = async (usage: { promptTokens: number; completionTokens: number }) => {
       const delta = usage.promptTokens + usage.completionTokens
+      usedPromptTokens += usage.promptTokens
+      usedCompletionTokens += usage.completionTokens
       usedTokens += delta
       remaining = Math.max(0, remaining - delta)
       try {
@@ -314,6 +331,65 @@ export default defineEventHandler(async (event) => {
       return
     }
 
+    // 请求里的 history 是前端保存的最近几轮对话（不含本轮），截到最后 5 轮。
+    // 缓存 key 也用这份截断后的历史：模型看到什么，缓存就按什么判重。
+    const history = (body.history ?? []).slice(-MAX_HISTORY_ROUNDS * 2)
+
+    // ===== 同日同问题缓存（REC-15）=====
+    // 同一主体当天再问一模一样的问题（历史也相同）时直接复用上次结论，不再调模型。
+    // 「换一套 / 再来一个」这类刷新意图必须绕过，否则用户永远看到同一套菜。
+    const cacheKey = buildAnswerCacheKey(subject, body.message, history)
+    const cacheDay = quotaDay()
+    if (!isRefreshIntent(body.message)) {
+      const cached = await prisma.aiAnswerCache
+        .findUnique({ where: { cacheKey_day: { cacheKey, day: cacheDay } } })
+        .catch(() => null)
+      if (cached) {
+        // 只存了菜品 id，这里仍回查数据库：菜下架/删除后缓存自然失效，不会返回幽灵卡片。
+        let cachedIds: string[] = []
+        try {
+          const parsedIds = JSON.parse(cached.dishIds)
+          if (Array.isArray(parsedIds)) cachedIds = parsedIds.filter((id) => typeof id === 'string')
+        } catch {
+          cachedIds = []
+        }
+        const cachedRows = cachedIds.length
+          ? await prisma.dish.findMany({
+              where: { id: { in: cachedIds }, deletedAt: null, isPublished: true },
+              select: dishSelect,
+            })
+          : []
+        if (cachedRows.length) {
+          const rowById = new Map(cachedRows.map((row) => [row.id, row]))
+          const cachedDishes = cachedIds
+            .map((id) => rowById.get(id))
+            .filter((row) => row !== undefined)
+            .map(toDishDetail)
+          send({
+            type: 'result',
+            text: cached.text,
+            dishes: cachedDishes,
+            ambient: toAmbientDto(context),
+            preferenceApplied: context.preferenceApplied,
+            grounded: cached.grounded,
+            knowledgeMiss: cached.knowledgeMiss,
+            mealLabel: cached.mealLabel ?? undefined,
+            quota: initialQuota,
+          })
+          console.info(
+            JSON.stringify({
+              level: 'info',
+              event: 'ai.cache_hit',
+              requestId: event.context.requestId,
+              userId,
+              dishes: cachedDishes.length,
+            }),
+          )
+          return
+        }
+      }
+    }
+
     const { candidates } = await listRecommendCandidates(userId, context)
     candidateCount = candidates.length
 
@@ -348,8 +424,6 @@ export default defineEventHandler(async (event) => {
       categoryName,
     }
 
-    // 请求里的 history 是前端保存的最近几轮对话（不含本轮），截到最后 5 轮。
-    const history = (body.history ?? []).slice(-MAX_HISTORY_ROUNDS * 2)
     const messages = [
       { role: 'system' as const, content: buildSystemPrompt(context, categoryName) },
       ...history.map((item) => ({ role: item.role, content: item.content })),
@@ -442,6 +516,50 @@ export default defineEventHandler(async (event) => {
     }
     send(result)
 
+    // 写同日缓存：只缓存「带菜品」的结果。时间/天气类纯文字回答会随时间变化，
+    // 缓存下来第二天（甚至下午）就错了，宁可不省这点 token。
+    if (dishes.length && !isRefreshIntent(body.message)) {
+      const dishIds = JSON.stringify(dishes.map((dish) => dish.id))
+      void prisma.aiAnswerCache
+        .upsert({
+          where: { cacheKey_day: { cacheKey, day: cacheDay } },
+          create: {
+            cacheKey,
+            day: cacheDay,
+            text,
+            dishIds,
+            mealLabel: agentResult.mealLabel ?? null,
+            grounded: agentResult.grounded,
+            knowledgeMiss: agentResult.knowledgeMiss,
+          },
+          update: {
+            text,
+            dishIds,
+            mealLabel: agentResult.mealLabel ?? null,
+            grounded: agentResult.grounded,
+            knowledgeMiss: agentResult.knowledgeMiss,
+          },
+        })
+        .catch((err: unknown) => {
+          console.warn(
+            JSON.stringify({
+              level: 'warn',
+              event: 'ai.cache.write',
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          )
+        })
+      // 顺带清理 7 天前的缓存：没有独立的定时任务，靠写入时低概率触发即可，
+      // 既避免表无限增长，也不会每次请求都多做一次删除。
+      if (Math.random() < 0.05) {
+        void prisma.aiAnswerCache
+          .deleteMany({
+            where: { createdAt: { lt: new Date(Date.now() - 7 * 24 * 3600 * 1000) } },
+          })
+          .catch(() => undefined)
+      }
+    }
+
     // 成功留痕：耗时、候选数、Agent 步数与 token 用量，用于观察成本与工具是否被正确使用。
     console.info(
       JSON.stringify({
@@ -460,7 +578,10 @@ export default defineEventHandler(async (event) => {
         ok: true,
       }),
     )
-    recordAiCall(true, Date.now() - startedAt)
+    recordAiCall(true, Date.now() - startedAt, undefined, {
+      promptTokens: usedPromptTokens,
+      completionTokens: usedCompletionTokens,
+    })
   } catch (err: unknown) {
     // 用户主动点了「停止」：连接已断，发不出任何事件；这也不算 AI 故障，
     // 只记一条 info（已生成的 token 由 agentLoop 在中止时结算），不污染失败率看板。
@@ -499,7 +620,10 @@ export default defineEventHandler(async (event) => {
         error: err instanceof Error ? err.message : String(err),
       }),
     )
-    recordAiCall(false, Date.now() - startedAt, err instanceof Error ? err.message : String(err))
+    recordAiCall(false, Date.now() - startedAt, err instanceof Error ? err.message : String(err), {
+      promptTokens: usedPromptTokens,
+      completionTokens: usedCompletionTokens,
+    })
   } finally {
     res.end()
   }

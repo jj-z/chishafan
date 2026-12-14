@@ -69,6 +69,10 @@ docker compose run --rm seed
 | `NUXT_LLM_BASE_URL` | 必须包含 `/chat/completions` |
 | `NUXT_LLM_MODEL` | 如 `glm-4-flash` |
 | `NUXT_LLM_API_KEY` | 生产专用 Key |
+| `NUXT_EMBEDDING_API_KEY` | 向量化 Key（可与 LLM 同一个智谱 Key，已验证 `embedding-3` 返回 1024 维）；**不配则知识库检索降级为关键词匹配** |
+| `NUXT_EMBEDDING_MODEL` | 默认 `embedding-3`，维度必须与 `vector(1024)` 一致 |
+
+> 补齐向量化后要回填一次历史数据：`docker compose exec app npm run db:embed`（已嵌入的片段会自动跳过，加 `--force` 才全量重算）。
 
 ## 6. 日常更新
 

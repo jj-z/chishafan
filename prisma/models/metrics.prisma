@@ -23,6 +23,10 @@ model AiCallLog {
   durationMs Int
   // 失败原因（截断后的错误文本），成功时为空；不记录用户问题与模型回复。
   error      String?
+  // 本轮消耗的 token：与 ai_usage_daily 的「按主体累计」互补，
+  // 这一份按「单次请求」记录，看板才能算单次成本、按天看成本分布。
+  promptTokens     Int @default(0)
+  completionTokens Int @default(0)
   createdAt  DateTime @default(now())
 
   @@index([createdAt, ok])
