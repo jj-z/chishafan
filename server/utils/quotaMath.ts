@@ -19,11 +19,23 @@ export function tokenLimitFor(userId: string | null): number {
     : limitFromEnv('NUXT_AI_DAILY_TOKEN_GUEST', DEFAULT_GUEST_TOKENS)
 }
 
-/** 服务器本地时区的自然日；跨天 key 变化即自动从 0 计数（与 rateLimit 一致）。 */
+/**
+ * 每日额度重置所用的时区：固定东八区。
+ *
+ * 为什么不用服务器本地时区：容器默认是 UTC，按本地日期算会变成「北京时间 08:00 才重置」，
+ * 用户熬夜到 0 点发现额度没恢复。固定时区后，无论部署在什么时区的机器上，
+ * 额度都在北京时间 00:00（零点）自动清零，与「每日额度」的产品口径一致。
+ * 中国不使用夏令时，固定 UTC+8 不会出现偏移问题。
+ */
+const QUOTA_TIME_ZONE = 'Asia/Shanghai'
+
+/**
+ * 东八区日历日（YYYY-MM-DD），作为每日 token 额度与请求次数的 key。
+ * 跨天时 key 变化即自动从 0 计数，因此不需要定时任务去「解绑」额度。
+ * en-CA 的短日期格式恰好是 YYYY-MM-DD，配合 timeZone 直接得到目标日历日。
+ */
 export function quotaDay(now = new Date()): string {
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${now.getFullYear()}-${month}-${day}`
+  return new Intl.DateTimeFormat('en-CA', { timeZone: QUOTA_TIME_ZONE }).format(now)
 }
 
 export interface TokenQuotaSnapshot {

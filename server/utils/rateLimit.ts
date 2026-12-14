@@ -7,6 +7,7 @@
 // 放大 N 倍；届时必须把本文件替换为 Redis 等共享存储实现，接口签名保持不变。
 
 import type { H3Event } from 'h3'
+import { quotaDay } from './quotaMath'
 
 /** 登录失败窗口与阈值：1 分钟内同一 IP+账号失败 5 次后，第 6 次起 429（AUTH-13）。 */
 const LOGIN_WINDOW_MS = 60_000
@@ -153,16 +154,6 @@ function quotaLimit(envKey: string, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback
 }
 
-/**
- * 自然日 key（服务器本地时区，生产为东八区）。
- * 用日期字符串而不是定时任务重置：跨天时 key 变化即自动从 0 计数。
- */
-function todayKey(now: Date): string {
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${now.getFullYear()}-${month}-${day}`
-}
-
 interface DailyQuota {
   day: string
   used: number
@@ -181,7 +172,8 @@ export function consumeAiQuota(
   userId: string | null,
 ): { allowed: boolean; used: number; limit: number } {
   const now = new Date()
-  const day = todayKey(now)
+  // 与 token 额度共用同一个「东八区零点换日」的 key，避免两套额度在不同时刻重置。
+  const day = quotaDay(now)
   const limit = userId
     ? quotaLimit('NUXT_AI_DAILY_QUOTA_USER', 30)
     : quotaLimit('NUXT_AI_DAILY_QUOTA_GUEST', 5)

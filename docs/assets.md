@@ -46,7 +46,7 @@
 - `skills.ts` / `skillParse.ts`：`server/assets/skills/*.md` 的加载与解析。元数据是 HTML 注释中的 JSON 块（name / description / whenToUse / parameters），正文作为工具说明；`skills.ts` 通过 Nitro server assets（`useStorage('assets:server')`）读取并缓存，`skillParse.ts` 是纯函数，供单测复用。新增工具必须同时加 md 文件，并在 `tools.ts` 接线。
 - `tools.ts`：`dispatchTool(name, argumentsJson, ctx)`，五个工具的白名单调度与 Zod 参数校验；`ToolContext` 由 `/api/recommend` 组装（候选、用户、偏好、分类映射）。未知工具或非法参数返回 `{ ok:false }`，禁止抛 500。
 - `agentLoop.ts` / `agent.ts`：`runAgentLoop(deps, params)` 是纯循环（决策 ≤5 步 → 流式作答，含步数/预算/重复工具保护，可单测）；`agent.ts` 的 `runAgent(options)` 负责接线真实 LLM 与工具调度。**Agent 循环逻辑禁止在接口里重写。**
-- `tokenQuota.ts` / `quotaMath.ts`：`getTokenQuota` / `chargeTokens`（数据库原子自增）/ `registerAiRequest` / `quotaSubject`（user:<id> 或 ip:<ip>）与纯函数 `tokenLimitFor` / `quotaDay` / `toQuotaSnapshot`。**Token 记账必须走它，禁止在接口里读-改-写计数。**
+- `tokenQuota.ts` / `quotaMath.ts`：`getTokenQuota` / `chargeTokens`（数据库原子自增）/ `registerAiRequest` / `quotaSubject`（user:<id> 或 ip:<ip>）与纯函数 `tokenLimitFor` / `quotaDay`（固定东八区自然日，北京时间 00:00 换日，与容器时区无关；`consumeAiQuota` 的每日次数也复用它） / `toQuotaSnapshot`。**Token 记账必须走它，禁止在接口里读-改-写计数。**
 - `date.ts`：`todayDateOnly()` / `toDateOnlyString()`。**写 `@db.Date` 字段必须用它们**，否则东八区会少一天（见 pitfalls #9）。
 - `dish.ts` 补充：`listRecommendCandidates(userId, context)`（AI 推荐候选池，硬过滤与随机推荐同一套规则，含近 7 天「不感兴趣」排除、点赞 ×1.5 软加权）与 `RecommendCandidate`（含 `mealType`，供 `recommend_dishes` 按餐别筛选）。**AI 候选必须走它，禁止另写过滤条件。**
 - `server/api/dishes/popular.get.ts`：空结果兜底热门菜（近 30 天就餐次数 Top 6，不足用最新上架补齐，SEARCH-03）。游客可访问，禁止在页面里拼多个接口凑热门。
