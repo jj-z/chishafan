@@ -15,7 +15,7 @@ import {
 import {
   dishSelect,
   listRecommendCandidates,
-  toDishDetail,
+  toDishCard,
   type RecommendCandidate,
 } from '../utils/dish'
 import { runAgent } from '../utils/agent'
@@ -23,7 +23,13 @@ import { weatherMealHint } from '../utils/ambient'
 import { getLlmConfig } from '../utils/llm'
 import { loadRecommendContext, toAmbientDto } from '../utils/recommend'
 import { consumeAiQuota } from '../utils/rateLimit'
-import { parseDishMarker, parseSpicyRange, detectOffTopic, stripToolNarration } from '../utils/recommendParse'
+import {
+  parseDishMarker,
+  parseSpicyRange,
+  detectOffTopic,
+  stripToolNarration,
+  visibleStreamText,
+} from '../utils/recommendParse'
 import { buildAnswerCacheKey, isRefreshIntent } from '../utils/answerCache'
 import { chargeTokens, getTokenQuota, quotaSubject, registerAiRequest } from '../utils/tokenQuota'
 import { quotaDay, tokenLimitFor } from '../utils/quotaMath'
@@ -399,7 +405,7 @@ export default defineEventHandler(async (event) => {
           const cachedDishes = cachedIds
             .map((id) => rowById.get(id))
             .filter((row) => row !== undefined)
-            .map(toDishDetail)
+            .map(toDishCard)
           send({
             type: 'result',
             text: cached.text,
@@ -475,7 +481,21 @@ export default defineEventHandler(async (event) => {
       toolContext,
       canContinue: () => remaining > 0,
       onUsage,
-      onDelta: (text) => send({ type: 'delta', text }),
+      // 流式展示前先剥掉菜品标记：标记只给服务端解析用，边生成边推会让它闪在气泡里。
+      // streamBuffer 累计模型全文，streamedLength 记录「已经推给前端多少字」，
+      // 这样标记被截断时不会重复推送前面已经显示过的内容。
+      onDelta: (() => {
+        let streamBuffer = ''
+        let streamedLength = 0
+        return (chunk: string) => {
+          streamBuffer += chunk
+          const visible = visibleStreamText(streamBuffer)
+          if (visible.length > streamedLength) {
+            send({ type: 'delta', text: visible.slice(streamedLength) })
+            streamedLength = visible.length
+          }
+        }
+      })(),
       onTool: (toolEvent) =>
         send({
           type: 'tool',
@@ -503,16 +523,20 @@ export default defineEventHandler(async (event) => {
     let text = stripToolNarration(parsed.text)
     let ids = parsed.dishes.map((dish) => dish.id)
 
-    // 模型偶尔会漏输出标记：用推荐工具真正选中的菜兜底，保证「有推荐就一定有卡片」。
-    // 兜底时正文重写为搭配说明，避免把它的寒暄或排障话术当成推荐结果展示。
+    // 模型偶尔会漏输出标记：卡片用推荐工具真正选中的菜兜底，保证「有推荐就一定有卡片」。
+    // 正文必须保留模型自己写的内容——它已经流式显示给用户了，再整段重写会让
+    // 「看到的」与「最终留下的」变成两套话。只有正文为空（整段都在复述工具调用、
+    // 已被 stripToolNarration 剥掉）时才补一句搭配说明。
     if (!ids.length && agentResult.recommendedDishIds.length) {
       ids = agentResult.recommendedDishIds.filter((id) =>
         candidates.some((candidate) => candidate.id === id),
       )
-      const names = ids
-        .map((id) => candidates.find((candidate) => candidate.id === id)?.name)
-        .filter((name): name is string => Boolean(name))
-      if (names.length) text = `给你搭配了这一餐：${names.join('、')}。`
+      if (!text) {
+        const names = ids
+          .map((id) => candidates.find((candidate) => candidate.id === id)?.name)
+          .filter((name): name is string => Boolean(name))
+        if (names.length) text = `给你搭配了这一餐：${names.join('、')}。`
+      }
     }
 
     // 检索未命中且没有任何推荐时用固定文案，避免模型把内部提示原样复述给用户。
@@ -544,7 +568,7 @@ export default defineEventHandler(async (event) => {
     const dishes = ids
       .map((id) => rowById.get(id))
       .filter((row) => row !== undefined)
-      .map(toDishDetail)
+      .map(toDishCard)
 
     const finalQuota = {
       used: Math.max(0, tokenLimit - remaining),

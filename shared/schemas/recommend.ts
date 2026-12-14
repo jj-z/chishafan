@@ -9,7 +9,7 @@
 // 前端按 type 分发，不需要解析 SSE 的 event: 行，少一层协议细节。
 
 import { z } from 'zod'
-import { ambientSchema, dishSchema } from './dish'
+import { ambientSchema, dishCardSchema } from './dish'
 
 /** 用户输入的自然语言需求。限 200 字：聊天推荐不是长文写作，超长输入既慢又贵。 */
 export const recommendRequestSchema = z.object({
@@ -62,6 +62,7 @@ export const recommendQuotaEventSchema = z.object({
  * - text：完整回复文本（已剥掉菜品标记），前端用它替换之前逐段拼接的内容；
  * - dishes：模型选中的真实菜品。由服务端回查数据库组装（REC-02），
  *   禁止直接采用模型输出的菜品字段，防止幻觉或被篡改；
+ *   只带卡片渲染字段（dishCardSchema）：食材/过敏原/做法由详情页自己请求，不塞进流里；
  * - ambient / preferenceApplied：与随机推荐接口同一份环境上下文，用于气泡下方的提示；
  * - grounded / knowledgeMiss：本轮是否命中知识库；调用了检索但没命中时前端提示「未找到依据」；
  * - quota：本轮结束后的额度余额。
@@ -69,7 +70,7 @@ export const recommendQuotaEventSchema = z.object({
 export const recommendResultEventSchema = z.object({
   type: z.literal('result'),
   text: z.string(),
-  dishes: z.array(dishSchema),
+  dishes: z.array(dishCardSchema),
   ambient: ambientSchema,
   preferenceApplied: z.boolean(),
   grounded: z.boolean(),

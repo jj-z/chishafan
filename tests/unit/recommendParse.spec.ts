@@ -12,6 +12,7 @@ import {
   parseSpicyRange,
   stripInternalIds,
   stripToolNarration,
+  visibleStreamText,
 } from '../../server/utils/recommendParse'
 import type { RecommendCandidate } from '../../server/utils/dish'
 
@@ -201,16 +202,13 @@ describe('normalizeRecommendArgs', () => {
     expect((normalizeRecommendArgs({ keyword: '想吃面' }) as Record<string, unknown>).keyword).toBe(
       '面',
     )
-    expect(
-      (normalizeRecommendArgs({ keyword: '清淡的' }) as Record<string, unknown>).keyword,
-    ).toBe('清淡')
+    expect((normalizeRecommendArgs({ keyword: '清淡的' }) as Record<string, unknown>).keyword).toBe(
+      '清淡',
+    )
   })
 
   it('把数字字符串 limit 转成 number', () => {
-    const out = normalizeRecommendArgs({ limit: '3', mealType: 'LUNCH' }) as Record<
-      string,
-      unknown
-    >
+    const out = normalizeRecommendArgs({ limit: '3', mealType: 'LUNCH' }) as Record<string, unknown>
     expect(out.limit).toBe(3)
     expect(typeof out.limit).toBe('number')
   })
@@ -304,5 +302,37 @@ describe('parseDishMarker', () => {
     const result = parseDishMarker(text, candidates)
     expect(result.text).toBe('试试 螺蛳粉')
     expect(result.dishes.map((d) => d.id)).toEqual(['d1'])
+  })
+})
+
+describe('visibleStreamText', () => {
+  it('普通文本原样返回，不误伤正文里的「<」', () => {
+    expect(visibleStreamText('给你配一餐')).toBe('给你配一餐')
+    expect(visibleStreamText('人均<50 的那种')).toBe('人均<50 的那种')
+  })
+
+  it('完整标记出现后，只保留标记之前的正文', () => {
+    expect(visibleStreamText('就吃这个\n<<DISHES:["螺蛳粉"]>>')).toBe('就吃这个\n')
+  })
+
+  it('标记被切成多块时先压住半截，不让它漏到气泡里', () => {
+    // delta 分块到达：第一次只有一个「<」，此时不能推给前端
+    expect(visibleStreamText('就吃这个\n<')).toBe('就吃这个\n')
+    expect(visibleStreamText('就吃这个\n<<DIS')).toBe('就吃这个\n')
+  })
+
+  it('分块到达时可见长度只增不减，调用方按增量推送不会重复', () => {
+    // 模拟调用方「记录已推送长度、只推新增部分」的用法：
+    // 可见文本一旦给出就不能回退，否则前端会重复追加。
+    const steps = ['推荐', '给你这一顿：', '\n', '<<DISH', 'ES:["螺蛳粉"]>>']
+    let buffer = ''
+    let sent = 0
+    for (const step of steps) {
+      buffer += step
+      const visible = visibleStreamText(buffer)
+      expect(visible.length).toBeGreaterThanOrEqual(sent)
+      sent = visible.length
+    }
+    expect(sent).toBe('推荐给你这一顿：\n'.length)
   })
 })

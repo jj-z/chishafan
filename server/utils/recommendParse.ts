@@ -183,15 +183,22 @@ const OFF_TOPIC_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
   },
   // 写东西：写小说/作文/论文/代码/脚本/邮件/文案/诗/故事/方案
   {
-    pattern: /(写|生成|编).{0,12}(小说|作文|论文|代码|脚本|邮件|文案|诗歌|诗|故事|演讲稿|报告|方案)/,
+    pattern:
+      /(写|生成|编).{0,12}(小说|作文|论文|代码|脚本|邮件|文案|诗歌|诗|故事|演讲稿|报告|方案)/,
     label: '写作',
   },
   // 长篇字数要求：字数不少于 1 万、至少 2000 字
-  { pattern: /(字数|不少于|至少).{0,6}(\d+|[一二三四五六七八九十百千万]+).{0,3}字/, label: '长篇写作' },
+  {
+    pattern: /(字数|不少于|至少).{0,6}(\d+|[一二三四五六七八九十百千万]+).{0,3}字/,
+    label: '长篇写作',
+  },
   // 翻译/润色/改写
   { pattern: /(翻译|润色|改写|校对)(一下|成|为|这|下)/, label: '文本处理' },
   // 编程：写个函数、帮我 debug、报错怎么改
-  { pattern: /(写|实现).{0,4}(函数|接口|组件|爬虫|正则)|debug|报错怎么|代码怎么改/i, label: '编程' },
+  {
+    pattern: /(写|实现).{0,4}(函数|接口|组件|爬虫|正则)|debug|报错怎么|代码怎么改/i,
+    label: '编程',
+  },
 ]
 
 /** 命中业务边界外的请求时返回类别（用于日志），否则返回 null。 */
@@ -230,7 +237,10 @@ export function stripToolNarration(text: string): string {
     return true
   })
   // 删行后可能留下连续空行，压缩成一段，避免气泡里出现大块空白。
-  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  return kept
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 /**
@@ -288,4 +298,33 @@ export function parseDishMarker(
   }
 
   return { text: stripInternalIds(body, candidates), dishes: picked }
+}
+
+/** 菜品标记的起始串。模型约定在回答最后一行输出 <<DISHES:["菜名"]>>。 */
+const MARKER_START = '<<DISHES:'
+
+/**
+ * 流式展示用：剥掉（可能还没输出完整的）菜品标记，返回可以推给用户看的前缀。
+ *
+ * 为什么需要流式版：parseDishMarker 只能等整段回答结束才清洗，而 delta 是边生成边推的，
+ * 标记会先一步出现在气泡里；等到 result 事件再清，用户会看到标记闪一下，
+ * 严重时（模型漏了标记、服务端兜底重写正文）整段已显示的话还会被覆盖。
+ *
+ * 结尾只是标记的前半截（"<"、"<<"、"<<DISH"）时先压住不推：
+ * 下一块到达后要么继续压住，要么命中完整标记后整段丢弃。
+ * 用纯函数 + 调用方记录「已推送长度」实现，避免为了流式引入可变状态。
+ */
+export function visibleStreamText(buffer: string): string {
+  const idx = buffer.indexOf(MARKER_START)
+  if (idx !== -1) return buffer.slice(0, idx)
+
+  // 还没有完整标记：只有当末尾像标记开头时才截断，普通文本里的「<」保持原样。
+  const lastLt = buffer.lastIndexOf('<')
+  if (lastLt === -1) return buffer
+  // 结尾可能是一串「<」（前端分块把 "<<" 拆开），要回到这串的起点整体判断，
+  // 否则只截掉最后一个「<」，剩下的半截仍会漏到气泡里。
+  let start = lastLt
+  while (start > 0 && buffer[start - 1] === '<') start -= 1
+  const tail = buffer.slice(start)
+  return MARKER_START.startsWith(tail) ? buffer.slice(0, start) : buffer
 }

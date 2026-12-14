@@ -4,7 +4,7 @@
 
 import { Prisma } from '../../shared/generated/prisma/client'
 import type { AdminDish, DishWriteBody } from '../../shared/schemas/admin'
-import type { DishDetail, Meal as MealDto } from '../../shared/schemas/dish'
+import type { DishCard, DishDetail, Meal as MealDto } from '../../shared/schemas/dish'
 import { pickStaple } from '../../shared/utils/dish'
 import type { RecommendContext } from './recommend'
 
@@ -46,6 +46,27 @@ export function toDishDetail(row: DishRow): DishDetail {
     ingredients: row.ingredients,
     allergens: row.allergens,
     steps: row.steps,
+  }
+}
+
+/**
+ * 把 Prisma 行转成「卡片精简版」DTO。
+ * 只用于聊天页 SSE 的 result 事件：卡片不渲染食材/过敏原/做法，
+ * 详情页会自己请求 /api/dishes/:id，因此没必要随每条流式消息发送这三列。
+ */
+export function toDishCard(row: DishRow): DishCard {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    imageUrl: row.imageUrl,
+    mealType: row.mealType,
+    categoryId: row.categoryId,
+    servingMode: row.servingMode,
+    role: row.role,
+    spicyLevel: row.spicyLevel,
+    priceLevel: row.priceLevel,
+    tags: row.tags,
   }
 }
 

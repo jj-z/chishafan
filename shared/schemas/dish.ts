@@ -31,6 +31,18 @@ export const dishSchema = z.object({
   steps: z.string().nullable(),
 })
 
+/**
+ * 卡片精简版：只含渲染一张菜品卡片需要的字段。
+ * 聊天页 SSE 的 result 事件用它，而不是完整 dishSchema：
+ * ingredients / allergens / steps 只有详情页用，详情页本来就单独请求 /api/dishes/:id，
+ * 一次推荐 2~3 道菜，这三项能让每条流式消息多出三成以上包体却无人消费。
+ */
+export const dishCardSchema = dishSchema.omit({
+  ingredients: true,
+  allergens: true,
+  steps: true,
+})
+
 export const categorySchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -146,6 +158,7 @@ export type MealType = z.infer<typeof mealTypeEnum>
 export type ServingMode = z.infer<typeof servingModeEnum>
 export type DishRole = z.infer<typeof dishRoleEnum>
 export type DishDetail = z.infer<typeof dishSchema>
+export type DishCard = z.infer<typeof dishCardSchema>
 export type Category = z.infer<typeof categorySchema>
 export type Meal = z.infer<typeof mealSchema>
 export type RandomQuery = z.infer<typeof randomQuerySchema>

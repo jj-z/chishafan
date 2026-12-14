@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DishDetail } from '#shared/schemas/dish'
+import type { DishCard } from '#shared/schemas/dish'
 import type { AiQuota, RecommendEvent } from '#shared/schemas/recommend'
 
 // AI 智能问答聊天页（P1 阶段四第 21 项）。
@@ -18,7 +18,7 @@ interface ChatMessage {
   role: 'user' | 'assistant'
   text: string
   /** result 事件后由服务端回查组装的真实菜品卡片（REC-02），错误消息没有。 */
-  dishes?: DishDetail[]
+  dishes?: DishCard[]
   /** 环境提示（城市/天气/是否应用偏好），跟随机推荐首页同一份语义。 */
   meta?: string
   /** 工具执行状态，例如「正在查天气…」「已完成：上海 晴 21℃」。 */
@@ -94,9 +94,7 @@ watch(
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       try {
-        const plain = messages.value
-          .slice(-MAX_STORED_MESSAGES)
-          .map(({ typing, ...rest }) => rest)
+        const plain = messages.value.slice(-MAX_STORED_MESSAGES).map(({ typing, ...rest }) => rest)
         localStorage.setItem(STORAGE_KEY, JSON.stringify(plain))
       } catch {
         // 超出配额就放弃持久化，会话本身仍可继续用。

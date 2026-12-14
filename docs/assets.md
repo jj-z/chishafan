@@ -36,7 +36,7 @@
 - `mail.ts`：`sendPasswordResetEmail(to, resetUrl)` / `sendEmailChangeVerificationEmail(to, confirmUrl)` 走 Resend HTTP API（原生 `$fetch`，超时 10s），配置 `NUXT_RESEND_API_KEY` / `NUXT_MAIL_FROM` / `NUXT_APP_URL`；未配置时返回 `{ sent: false }` 由接口决定开发兜底，**禁止在接口里直接 fetch 邮件服务**。
 - `sms.ts`：`sendVerificationCode(phone, code)` 手机验证码短信通道（AUTH-16）。当前未接入供应商，固定返回 `{ sent: false }`，由接口在开发环境回传 `devCode`、生产环境返回 503；以后接阿里云/腾讯云只改这里，**禁止在接口里直接 fetch 短信服务**。
 - `validate.ts`：`validateBody` / `validateQuery` / `validateParams` / `assertResponse`。**所有自定义 API 必须用它校验入参与响应**，不要手写 if 判断。
-- `dish.ts`：`dishSelect`（统一字段子集）、`toDishDetail`（Prisma 行转 DTO）、`adminDishSelect` / `toAdminDish` / `toDishWriteData`（后台列表与新增/编辑共用）、`pickRandomMeal`（随机一餐核心逻辑，含忌口/辣度硬过滤与偏好/地域/天气加权）。**禁止在接口里重复实现抽签、去重、加权或字段映射逻辑**。
+- `dish.ts`：`dishSelect`（统一字段子集）、`toDishDetail`（Prisma 行转完整 DTO）、`toDishCard`（聊天 SSE 用的卡片精简字段，不含食材/过敏原/做法）、`adminDishSelect` / `toAdminDish` / `toDishWriteData`（后台列表与新增/编辑共用）、`pickRandomMeal`（随机一餐核心逻辑，含忌口/辣度硬过滤与偏好/地域/天气加权）。**禁止在接口里重复实现抽签、去重、加权或字段映射逻辑**。
 - `preference.ts`：`loadPreference(userId)`（读用户偏好，无记录返回默认值）、`isPreferenceApplied(preference)`（判断是否配置过偏好）。
 - `ambient.ts`：`getAmbientContext(event)`（IP 定位 + 天气，fail-open、进程级缓存、只返回城市级信息）。
 - `recommend.ts`：`loadRecommendContext(event, userId)`（合并偏好 + 地域 + 天气为 `RecommendContext`）、`toAmbientDto(context)`（转接口 DTO）。**随机推荐与 AI 推荐必须复用同一份上下文，禁止各写一套。**

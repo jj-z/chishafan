@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DishDetail } from '#shared/schemas/dish'
+import type { DishCard } from '#shared/schemas/dish'
 import type { RecommendSource } from '#shared/schemas/tracking'
 import { MEAL_LABELS, ROLE_LABELS, SERVING_LABELS } from '#shared/utils/dish'
 
@@ -7,7 +7,8 @@ import { MEAL_LABELS, ROLE_LABELS, SERVING_LABELS } from '#shared/utils/dish'
 // 收藏按钮调用 useFavorites.toggleFavorite，未登录时会跳登录页并保留原地址。
 // track-source 只有推荐场景才传：普通列表/收藏页的点击不是推荐效果，不应计入转化率。
 const props = defineProps<{
-  dish: DishDetail
+  /** 只收卡片字段：列表页传完整 DishDetail 也兼容，聊天 SSE 传精简 DishCard。 */
+  dish: DishCard
   trackSource?: RecommendSource
 }>()
 
