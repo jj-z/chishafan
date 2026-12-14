@@ -33,8 +33,12 @@ export interface AgentParams {
   /** 每次模型调用后回调真实/估算用量，调用方负责落库扣额度。 */
   onUsage: (usage: TokenUsage) => Promise<void> | void
   onDelta: (text: string) => void
-  /** 工具执行状态，用于前端展示「正在查天气…」。 */
-  onTool?: (event: { name: string; status: 'start' | 'ok' | 'fail'; message?: string }) => void
+  /** 工具执行状态，用于前端展示「正在查天气…」；partial 表示条件没完全满足。 */
+  onTool?: (event: {
+    name: string
+    status: 'start' | 'ok' | 'partial' | 'fail'
+    message?: string
+  }) => void
   maxSteps?: number
   /** 单轮 token 预算，超过后停止调用工具，直接作答。 */
   maxTurnTokens?: number
@@ -121,7 +125,8 @@ export async function runAgentLoop(deps: AgentDeps, params: AgentParams): Promis
 
       params.onTool?.({
         name,
-        status: outcome.ok ? 'ok' : 'fail',
+        // partial：结果可用但条件没完全满足（例如关键词没命中），前端会显示「未完全匹配」。
+        status: outcome.ok ? (outcome.partial ? 'partial' : 'ok') : 'fail',
         message: outcome.summary ?? outcome.error,
       })
 
@@ -140,10 +145,26 @@ export async function runAgentLoop(deps: AgentDeps, params: AgentParams): Promis
 
   if (steps >= maxSteps) truncated = true
 
-  const text = await deps.answer(messages, params.onDelta)
+  // 作答阶段的用量：成功时按「输入消息 + 完整回答」结算；
+  // 中途被用户停止（前端 abort）时，上游其实已经生成了一部分 token，
+  // 这部分必须照样记账，否则「停止」会变成绕过额度的口子。
+  let answerText = ''
+  let text: string
+  try {
+    text = await deps.answer(messages, (chunk) => {
+      answerText += chunk
+      params.onDelta(chunk)
+    })
+  } catch (err) {
+    if (answerText) {
+      await params.onUsage({
+        promptTokens: estimateMessagesTokens(messages),
+        completionTokens: estimateTokens(answerText),
+      })
+    }
+    throw err
+  }
 
-  // 流式作答拿不到 usage（部分供应商不返回），用输入消息与输出文本估算，
-  // 与决策阶段的真实用量合并后一起记账。
   const answerUsage: TokenUsage = {
     promptTokens: estimateMessagesTokens(messages),
     completionTokens: estimateTokens(text),

@@ -46,6 +46,11 @@ export interface ToolOutcome {
   pickedDishIds?: string[]
   /** 这顿饭的搭配说明，例如「主菜 + 配菜 + 汤，主食：米饭」。 */
   mealLabel?: string
+  /**
+   * 结果可用但条件没有完全满足（如关键词没命中、餐别放宽）。
+   * 前端据此把标题显示成「未完全匹配」再给推荐，避免用户误以为完全按他说的配了。
+   */
+  partial?: boolean
 }
 
 const timeArgs = z.object({}).strict()
@@ -353,7 +358,9 @@ function runRecommendDishes(args: unknown, ctx: ToolContext): ToolOutcome {
     },
     pickedDishIds: meal.dishes.map(({ candidate }) => candidate.id),
     mealLabel: meal.label,
-    summary: meal.label,
+    // 条件没完全满足时，标题先说「没完全对上」，正文再给推荐（用户要的是先知情、再接受）。
+    partial: notes.length > 0,
+    summary: notes.length ? notes.join('；') : meal.label,
   }
 }
 

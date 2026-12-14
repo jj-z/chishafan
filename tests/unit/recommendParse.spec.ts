@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  detectOffTopic,
   matchCandidateByName,
   normalizeName,
   normalizeRecommendArgs,
@@ -94,6 +95,36 @@ describe('parseSpicyCap', () => {
     expect(parseSpicyCap('明天带孩子吃什么好')).toBeUndefined()
     expect(parseSpicyCap('想吃点辣的')).toBeUndefined()
     expect(parseSpicyCap('来点特辣')).toBeUndefined()
+  })
+})
+
+describe('detectOffTopic', () => {
+  it('拦截纯算术表达式', () => {
+    expect(detectOffTopic('1+1=几')).toBe('算术')
+    expect(detectOffTopic('12*4')).toBe('算术')
+  })
+
+  it('拦截写作类请求', () => {
+    expect(detectOffTopic('帮我写一篇关于没事的小说')).toBe('写作')
+    expect(detectOffTopic('写个作文')).toBe('写作')
+  })
+
+  it('拦截长篇字数要求', () => {
+    expect(detectOffTopic('字数不少于1万字')).toBe('长篇写作')
+  })
+
+  it('拦截翻译、编程类请求', () => {
+    expect(detectOffTopic('翻译一下这段英文')).toBe('文本处理')
+    expect(detectOffTopic('帮我写个函数')).toBe('编程')
+  })
+
+  it('不误伤餐饮相关提问', () => {
+    expect(detectOffTopic('今天想吃点辣的')).toBeNull()
+    expect(detectOffTopic('预算 30 以内吃什么')).toBeNull()
+    expect(detectOffTopic('现在几点，适合吃啥')).toBeNull()
+    expect(detectOffTopic('不要辣，清淡点')).toBeNull()
+    // 带数字的口味描述不能被当成算式
+    expect(detectOffTopic('两个人吃，100 元以内')).toBeNull()
   })
 })
 

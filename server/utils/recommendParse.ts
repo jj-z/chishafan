@@ -98,6 +98,46 @@ export function normalizeRecommendArgs(raw: unknown): unknown {
 }
 
 /**
+ * 判断一条消息是否明显超出「吃啥饭」的业务边界（BOUND 规则）。
+ *
+ * 为什么用代码挡而不是只靠 prompt：实测模型会老老实实算 1+1、写小说，
+ * 甚至因为「写 1 万字」把一次请求拖到 30s 超时。这类请求既不是产品能力，
+ * 又白白烧掉 token，所以在调模型之前就用固定口径拒掉。
+ *
+ * 只拦「明显」的几类（数学算式、写作任务、翻译、编程、长篇字数要求），
+ * 宁可漏拦也不误伤：像「想吃点酸辣粉」这种带数字/口味词的消息不能命中。
+ */
+const OFF_TOPIC_PATTERNS: Array<{ pattern: RegExp; label: string }> = [
+  // 纯算式：1+1、3*7、1+1=几。整句必须「只有算式」，带口味描述的不算
+  {
+    pattern:
+      /^[\s(（]*[\d.]+[\s]*[+\-*/×÷][\s]*[\d.]+[\s]*[=＝]?[\s]*(几|多少|等于几|等于多少)?[\s]*[?？]?[\s]*$/,
+    label: '算术',
+  },
+  // 写东西：写小说/作文/论文/代码/脚本/邮件/文案/诗/故事/方案
+  {
+    pattern: /(写|生成|编).{0,12}(小说|作文|论文|代码|脚本|邮件|文案|诗歌|诗|故事|演讲稿|报告|方案)/,
+    label: '写作',
+  },
+  // 长篇字数要求：字数不少于 1 万、至少 2000 字
+  { pattern: /(字数|不少于|至少).{0,6}(\d+|[一二三四五六七八九十百千万]+).{0,3}字/, label: '长篇写作' },
+  // 翻译/润色/改写
+  { pattern: /(翻译|润色|改写|校对)(一下|成|为|这|下)/, label: '文本处理' },
+  // 编程：写个函数、帮我 debug、报错怎么改
+  { pattern: /(写|实现).{0,4}(函数|接口|组件|爬虫|正则)|debug|报错怎么|代码怎么改/i, label: '编程' },
+]
+
+/** 命中业务边界外的请求时返回类别（用于日志），否则返回 null。 */
+export function detectOffTopic(message: string): string | null {
+  const text = message.trim()
+  if (!text) return null
+  for (const { pattern, label } of OFF_TOPIC_PATTERNS) {
+    if (pattern.test(text)) return label
+  }
+  return null
+}
+
+/**
  * 兜底清洗正文里残留的内部 id（如回复里出现「d15 螺蛳粉」）。
  * 理论上模型现在看不到 id，但历史对话内容或模型自行编造仍可能带上；
  * 长 id 优先替换，避免 d1 把 d15 拆成半截。

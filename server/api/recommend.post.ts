@@ -18,7 +18,7 @@ import { weatherMealHint } from '../utils/ambient'
 import { getLlmConfig } from '../utils/llm'
 import { loadRecommendContext, toAmbientDto } from '../utils/recommend'
 import { consumeAiQuota } from '../utils/rateLimit'
-import { parseDishMarker, parseSpicyCap } from '../utils/recommendParse'
+import { parseDishMarker, parseSpicyCap, detectOffTopic } from '../utils/recommendParse'
 import { chargeTokens, getTokenQuota, quotaSubject, registerAiRequest } from '../utils/tokenQuota'
 import { tokenLimitFor } from '../utils/quotaMath'
 import type { ToolContext } from '../utils/tools'
@@ -35,6 +35,14 @@ const MIN_TURN_TOKENS = 200
 
 /** 近 7 天点过赞的菜参与软加权，与 DISLIKE 的 7 天硬排除窗口保持一致（PREF-12）。 */
 const LIKE_WINDOW_DAYS = 7
+
+/**
+ * 业务边界外的固定拒答口径。
+ * 为什么用固定文案而不是让模型自由发挥：边界拦截发生在调模型之前，
+ * 既省 token，也避免模型「心软」把数学题算完再补一句「我只管吃饭」。
+ */
+const OFF_TOPIC_REPLY =
+  '我只负责帮你决定「这一顿」吃什么——推荐菜品、搭配一餐、解答口味和忌口。这个真帮不了，说说你想吃点什么？'
 
 /**
  * 把内部异常翻译成用户能看懂的一句话。
@@ -151,9 +159,14 @@ function buildSystemPrompt(
     '  但用户明确说想吃什么时仍以用户意愿为准；',
     '- 位置与天气的权重已经在 recommend_dishes 内部生效（地域/天气软加权），你不需要额外筛菜。',
     '',
+    '【业务边界】',
+    '- 你只负责「吃啥饭」：推荐这一顿吃什么、搭配一餐、解答菜品口味/食材/忌口/价位。',
+    '- 数学计算、写小说/作文/代码/邮件、翻译、编程问题、新闻时事、情感咨询等一律不接：',
+    '  用一句话说明「我只负责帮你决定这一顿吃什么」，再把话题引回吃饭，禁止作答或给教程。',
+    '- 用户要求写长文（如「不少于 1 万字」）时直接拒绝，不做任何创作。',
+    '',
     '【诚实原则】',
     '- 工具没有给出的信息不要推测或编造；',
-    '- 与吃饭无关的问题，简短回应后把话题引回「吃啥饭」；',
     '- 禁止描述工具调用过程（例如「我需要调用某个工具」「让我先查一下」），直接给结论；',
     '- 禁止复述工具返回的原始字段或内部说明，用你自己的口语表达。',
     '',
@@ -273,6 +286,34 @@ export default defineEventHandler(async (event) => {
 
     // ===== 上下文与候选 =====
     const context = await loadRecommendContext(event, userId)
+
+    // ===== 业务边界（BOUND）=====
+    // 明显超出「吃啥饭」的请求（算算式、写小说、翻译、写代码）不调模型：
+    // 既不是产品能力，还会把一次请求拖到 30s 超时、白烧 token。
+    const offTopic = detectOffTopic(body.message)
+    if (offTopic) {
+      send({
+        type: 'result',
+        text: OFF_TOPIC_REPLY,
+        dishes: [],
+        ambient: toAmbientDto(context),
+        preferenceApplied: context.preferenceApplied,
+        grounded: false,
+        knowledgeMiss: false,
+        quota: initialQuota,
+      })
+      console.info(
+        JSON.stringify({
+          level: 'info',
+          event: 'ai.off_topic',
+          requestId: event.context.requestId,
+          userId,
+          category: offTopic,
+        }),
+      )
+      return
+    }
+
     const { candidates } = await listRecommendCandidates(userId, context)
     candidateCount = candidates.length
 
@@ -421,6 +462,25 @@ export default defineEventHandler(async (event) => {
     )
     recordAiCall(true, Date.now() - startedAt)
   } catch (err: unknown) {
+    // 用户主动点了「停止」：连接已断，发不出任何事件；这也不算 AI 故障，
+    // 只记一条 info（已生成的 token 由 agentLoop 在中止时结算），不污染失败率看板。
+    if (upstreamAbort.signal.aborted) {
+      console.info(
+        JSON.stringify({
+          level: 'info',
+          event: 'llm.recommend',
+          requestId: event.context.requestId,
+          userId: userId ?? null,
+          durationMs: Date.now() - startedAt,
+          candidateCount,
+          steps: agentSteps,
+          tokens: usedTokens,
+          aborted: true,
+          ok: true,
+        }),
+      )
+      return
+    }
     // 上游/配置/解析的一切失败都以 error 事件收尾（REC-03），前端展示 message 即可。
     if (!res.writableEnded) {
       send({ type: 'error', message: toUserFacingError(err) })

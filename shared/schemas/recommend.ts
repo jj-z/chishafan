@@ -42,11 +42,12 @@ export const aiQuotaSchema = z.object({
   remaining: z.number().int().nonnegative(),
 })
 
-/** tool：Agent 执行工具时的状态，前端用它展示「正在查天气…」。 */
+/** tool：Agent 执行工具时的状态，前端用它展示「正在查天气…」。
+ *  - partial：工具跑通了但条件没完全满足（如关键词没命中），前端标题显示「未完全匹配」。 */
 export const recommendToolEventSchema = z.object({
   type: z.literal('tool'),
   name: z.string(),
-  status: z.enum(['start', 'ok', 'fail']),
+  status: z.enum(['start', 'ok', 'fail', 'partial']),
   message: z.string().optional(),
 })
 

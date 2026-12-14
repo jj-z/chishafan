@@ -39,6 +39,8 @@ interface ChatMessage {
 const messages = useState<ChatMessage[]>('chat-messages', () => [])
 const input = ref('')
 const streaming = ref(false)
+/** 进行中请求的控制器：点「停止」时 abort，服务端收到 close 后会同步中止上游 LLM。 */
+let streamController: AbortController | null = null
 /** 今日 token 额度，来自服务端 quota 事件；null 表示本轮还没拿到。 */
 const quota = ref<AiQuota | null>(null)
 /** 额度预警只提示一次，避免每次调用都弹 toast 打扰用户。 */
@@ -159,6 +161,17 @@ async function sendFeedback(msg: ChatMessage, dishId: string, action: 'LIKE' | '
   }
 }
 
+/**
+ * 停止当前 AI 回复。
+ * 只 abort 前端请求：服务端在 res close 时会中止上游 LLM，不会继续烧 token；
+ * 已经生成的 token 由服务端在中止时结算进额度（见 agentLoop）。
+ */
+function stopStream() {
+  if (!streamController) return
+  streamController.abort()
+  streamController = null
+}
+
 async function send(preset?: string) {
   const content = (preset ?? input.value).trim()
   if (!content || streaming.value) return
@@ -180,10 +193,13 @@ async function send(preset?: string) {
       .map((m) => ({ role: m.role, content: m.text.slice(0, 300) }))
       .slice(-10)
 
+    const controller = new AbortController()
+    streamController = controller
     const res = await fetch('/api/recommend', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message: content, history }),
+      signal: controller.signal,
     })
     // HTTP 层错误（参数校验 400、未预期 500）：读出 body 里的 message 直接展示。
     if (!res.ok || !res.body) {
@@ -213,12 +229,18 @@ async function send(preset?: string) {
             startTyping()
           } else if (evt.type === 'tool') {
             const label = TOOL_LABELS[evt.name] ?? evt.name
-            reply.toolStatus =
+            // partial：工具跑通了但条件没完全满足（如关键词没命中）。
+            // 标题先说「未完全匹配」、正文再给推荐，避免用户以为完全按他说的配了。
+            const prefix =
               evt.status === 'start'
-                ? `正在${label}…`
+                ? '正在'
                 : evt.status === 'ok'
-                  ? `已完成：${evt.message ?? label}`
-                  : `未完成：${evt.message ?? label}`
+                  ? '已完成'
+                  : evt.status === 'partial'
+                    ? '未完全匹配'
+                    : '未完成'
+            reply.toolStatus =
+              evt.status === 'start' ? `${prefix}${label}…` : `${prefix}：${evt.message ?? label}`
             scrollBottom()
           } else if (evt.type === 'quota') {
             applyQuota({ used: evt.used, limit: evt.limit, remaining: evt.remaining })
@@ -273,10 +295,21 @@ async function send(preset?: string) {
       reply.text = 'AI 没有返回内容，请再试一次'
     }
   } catch (err: unknown) {
-    // 断网、超时、HTTP 错误统一落到错误气泡，页面本身不能崩（acceptance 第 12 条）。
-    reply.error = true
-    reply.text = (err as Error).message || '请求失败，请稍后再试'
+    // 用户点「停止」触发的 abort 不是错误：保留已经吐出来的文字，只补一句状态说明。
+    if ((err as Error)?.name === 'AbortError') {
+      flushTyping()
+      if (!reply.text && !reply.dishes?.length) {
+        reply.text = '已停止生成。'
+      } else {
+        reply.toolStatus = '已停止生成'
+      }
+    } else {
+      // 断网、超时、HTTP 错误统一落到错误气泡，页面本身不能崩（acceptance 第 12 条）。
+      reply.error = true
+      reply.text = (err as Error).message || '请求失败，请稍后再试'
+    }
   } finally {
+    streamController = null
     streaming.value = false
     scrollBottom()
   }
@@ -414,10 +447,17 @@ function goBack() {
         @keyup.enter="send()"
       />
       <van-button
+        v-if="streaming"
+        class="app-btn app-btn--outline-neutral chat__send"
+        @click="stopStream"
+      >
+        停止
+      </van-button>
+      <van-button
+        v-else
         type="primary"
         class="app-btn app-btn--solid chat__send"
-        :disabled="streaming || !input.trim()"
-        :loading="streaming"
+        :disabled="!input.trim()"
         @click="send()"
       >
         发送
