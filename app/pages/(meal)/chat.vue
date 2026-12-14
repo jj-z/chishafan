@@ -137,6 +137,16 @@ function scrollBottom() {
 const pendingText = new Map<number, string>()
 let typeTimer: ReturnType<typeof setInterval> | null = null
 
+/**
+ * 去掉流式里可能残留的菜品标记 `<<DISHES:[...]>>`。
+ * 正常结束时服务端会剥掉它；但用户点「停止」时连接已断，服务端来不及处理，
+ * 标记就会原样留在气泡里（实测出现过），所以前端每次追加都截断一次。
+ */
+function cutMarker(text: string): string {
+  const index = text.indexOf('<<')
+  return index === -1 ? text : text.slice(0, index)
+}
+
 /** 启动吐字定时器；已有定时器时直接复用，避免多个消息各起一个计时器。 */
 function startTyping() {
   if (typeTimer) return
@@ -147,7 +157,7 @@ function startTyping() {
       if (!pending) continue
       active = true
       const step = Math.max(1, Math.ceil(pending.length / 12))
-      msg.text += pending.slice(0, step)
+      msg.text = cutMarker(msg.text + pending.slice(0, step))
       const rest = pending.slice(step)
       if (rest) {
         pendingText.set(msg.id, rest)
@@ -169,7 +179,7 @@ function flushTyping() {
   for (const [id, rest] of pendingText) {
     const msg = messages.value.find((item) => item.id === id)
     if (msg) {
-      msg.text += rest
+      msg.text = cutMarker(msg.text + rest)
       msg.typing = false
     }
   }

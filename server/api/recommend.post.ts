@@ -491,7 +491,7 @@ export default defineEventHandler(async (event) => {
 
     // 剥掉调用过程后正文可能什么都不剩（整段都在复述工具），补一句人话而不是留空气泡。
     if (!text && !ids.length) {
-      text = '这个我暂时帮不了你，说说今天想吃什么？'
+      text = '刚才没组织好回答，能再说一次想吃什么吗？'
     }
     const rows = ids.length
       ? await prisma.dish.findMany({

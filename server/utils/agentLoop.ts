@@ -149,12 +149,24 @@ export async function runAgentLoop(deps: AgentDeps, params: AgentParams): Promis
   // 中途被用户停止（前端 abort）时，上游其实已经生成了一部分 token，
   // 这部分必须照样记账，否则「停止」会变成绕过额度的口子。
   let answerText = ''
+  const collect = (chunk: string) => {
+    answerText += chunk
+    params.onDelta(chunk)
+  }
   let text: string
   try {
-    text = await deps.answer(messages, (chunk) => {
-      answerText += chunk
-      params.onDelta(chunk)
-    })
+    text = await deps.answer(messages, collect)
+    // 上游偶尔在「工具结果之后」直接返回空正文（glm 实测，日志里表现为空气泡）。
+    // 补一句明确指令重试一次，比让用户看到兜底文案好得多；只在真的为空时才多花一次调用。
+    if (!text.trim()) {
+      text = await deps.answer(
+        [
+          ...messages,
+          { role: 'user', content: '请直接用中文回答我的问题，不超过 220 字，不要输出工具名或参数。' },
+        ],
+        collect,
+      )
+    }
   } catch (err) {
     if (answerText) {
       await params.onUsage({
