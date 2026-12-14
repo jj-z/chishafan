@@ -4,16 +4,15 @@ import { dishSchema } from '#shared/schemas/dish'
 import { MEAL_LABELS, ROLE_LABELS } from '#shared/utils/dish'
 
 // 详情页：真实接口 /api/dishes/:id。不缓存——每次进入重新拉取最新数据。
-// 收藏 / 不感兴趣 / 就吃它都走共享 composable，未登录时跳登录页并保留原地址。
+// 收藏 / 就吃它两个动作走共享 composable，未登录时跳登录页并保留原地址。
 
 const route = useRoute()
 const router = useRouter()
 const { isFavorite, toggleFavorite, loadFavorites } = useFavorites()
 const { isEatenToday, recordEaten, loadEatenToday } = useHistory()
 const { categoryName, loadCategories } = useCategories()
-// 三态切换（喜欢 / 不喜欢 / 普通）统一走 useDishState，避免这里再手写「取消收藏 + 标不喜欢」两步
-const { stateOf, setState } = useDishState()
-const { loadFeedback } = useFeedback()
+const { dislikeDish } = useFeedback()
+
 const dish = ref<DishDetail | null>(null)
 const loading = ref(true)
 const notFound = ref(false)
@@ -50,13 +49,10 @@ onMounted(() => {
   // 已经加载过（从收藏页/首页点进来的）由 composable 内部的 loaded 标记短路，不会重复请求。
   // 失败静默：收藏状态只是辅助信息，拉不到时按未收藏展示，不打断菜品内容的浏览。
   loadFavorites().catch(() => {})
-  // 「不感兴趣」的当前状态同样来自共享列表，用来决定按钮显示「不感兴趣」还是「已标记」
-  loadFeedback().catch(() => {})
 })
 
 const favorite = computed(() => (dish.value ? isFavorite(dish.value.id) : false))
 const eatenToday = computed(() => (dish.value ? isEatenToday(dish.value.id) : false))
-const disliked = computed(() => (dish.value ? stateOf(dish.value.id) === 'dislike' : false))
 
 async function onFavorite() {
   if (!dish.value) return
@@ -69,20 +65,15 @@ async function onEat() {
 }
 
 /**
- * 不感兴趣：再点一次恢复成普通菜品（喜欢 / 不喜欢 / 普通三态互斥，见 useDishState）。
- * 详情页永远是单品，所以不需要组合餐选菜弹层。
- * 成功后不跳走——用户可能还想看看做法/食材；未登录时 composable 内部会跳登录页。
+ * 标记不感兴趣：复用首页的 dislikeDish，详情页永远是单品所以不需要组合餐选菜弹层。
+ * 成功后不跳走——用户可能还想看看做法/食材；失败或未登录时 toast/跳转都已在 composable 内部处理。
  */
 async function onDislike() {
   if (!dish.value || disliking.value) return
   disliking.value = true
-  const target = disliked.value ? 'none' : 'dislike'
   try {
-    const next = await setState(dish.value, target)
-    // 未登录时状态不会变，这里也就不要提示「已记录」
-    if (next === target) {
-      showToast(target === 'dislike' ? '已记录，7 天内不再推荐' : '已恢复为普通菜品')
-    }
+    const ok = await dislikeDish(dish.value.id)
+    if (ok) showToast('已记录，7 天内不再推荐')
   } catch (err: unknown) {
     showToast((err as Error).message || '操作失败，请稍后再试')
   } finally {
@@ -160,11 +151,10 @@ async function onDislike() {
       </van-button>
       <van-button
         class="app-btn app-btn--outline-danger detail__dislike"
-        :class="{ 'detail__dislike--on': disliked }"
         :loading="disliking"
         @click="onDislike"
       >
-        {{ disliked ? '已标记' : '不感兴趣' }}
+        不感兴趣
       </van-button>
       <van-button class="app-btn app-btn--solid detail__eat" :disabled="eatenToday" @click="onEat">
         {{ eatenToday ? '今天吃过了' : '就吃它' }}
@@ -325,13 +315,6 @@ async function onDislike() {
     min-width: 92px;
     padding: 0 12px;
     white-space: nowrap;
-  }
-
-  // 已标记「不感兴趣」时填成实心红：和未标记的描边态区分开，用户才知道再点一次是撤销
-  &__dislike--on {
-    color: #fff8ec;
-    background: var(--app-color-danger);
-    border-color: var(--app-color-danger);
   }
 
   &__eat {

@@ -73,7 +73,6 @@
 - **FAV-01**：同一用户对同一菜品只能有一条收藏记录。
 - **FAV-02**：用户取消收藏时，若记录不存在，应返回成功（幂等性），而不是报错。
 - **FAV-03**：`(userId, dishId)` 必须在数据库层建立唯一索引（Prisma 的 `@@unique`），不能只靠应用层判断，否则并发收藏会产生重复记录。
-- **FAV-04**：**收藏就是「喜欢」，与「不感兴趣」互斥**：`PUT /api/favorites/:id` 在同一事务里写 `DishFeedback(action=LIKE)` 并删除该菜的 `DISLIKE`，`DELETE /api/favorites/:id` 删除 `LIKE`；`POST /api/feedback` 标记 `DISLIKE` 时删除该菜的收藏。用户侧只有「喜欢 / 不喜欢 / 普通」三态，前端统一走 `useDishState`，禁止在页面里拼两步请求。
 
 ## 就餐历史 (HISTORY)
 - **HIST-01**：一条记录表示「某用户某天吃了某道菜」，字段为 `userId` / `dishId` / `eatenOn`（只存日期，不含时间）。

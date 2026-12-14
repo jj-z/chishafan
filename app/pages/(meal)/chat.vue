@@ -26,6 +26,8 @@ interface ChatMessage {
   /** 本轮是否命中知识库；false 且 knowledgeMiss=true 时提示「未找到依据」。 */
   grounded?: boolean
   knowledgeMiss?: boolean
+  /** 单条消息上的赞/踩结果，键为 dishId。 */
+  feedback?: Record<string, 'LIKE' | 'DISLIKE'>
   /** error=true 的气泡按警告样式渲染，且不进入下一轮对话历史。 */
   error?: boolean
   /** 这一餐的搭配说明，例如「主菜 + 配菜 + 汤，主食：米饭」。 */
@@ -49,10 +51,6 @@ const router = useRouter()
 const { trackImpressions } = useRecommendTracking()
 // 历史消息里的菜品卡片需要知道收藏状态，进页面补拉一次收藏列表（已加载过则由 composable 短路）
 const { loadFavorites } = useFavorites()
-// 赞/踩要反映「喜欢 / 不喜欢 / 普通」的真实状态，所以两份列表都要先拉
-const { loadFeedback } = useFeedback()
-const { stateOf, setState } = useDishState()
-const { session } = useAuth()
 
 // id 必须单调递增：useState 里可能还留着上一次离开页面时的消息，
 // 组件重新 setup 时从现有最大 id 继续，避免 key 冲突。
@@ -110,12 +108,11 @@ watch(
 
 onMounted(() => {
   restoreMessages()
-  // 恢复出来的推荐卡片要显示正确的收藏星标与赞/踩状态，而这两份状态只存在 composable 的共享列表里；
-  // 直接刷新聊天页时它们都是空的，不补拉就会把已收藏/已标记的菜显示成未操作。
+  // 恢复出来的推荐卡片要显示正确的收藏星标，而收藏列表只存在 useFavorites 的共享状态里；
+  // 直接刷新聊天页时这份状态是空的，不补拉就会把所有已收藏的菜显示成未收藏。
   loadFavorites().catch(() => {})
-  loadFeedback().catch(() => {})
   // 有历史对话时要停在最后一条：否则用户刷新回来看到的是几屏前的旧消息，
-  // 还得自己一路往下滑才找到刚才的推荐。首次进入无消息时 scrollHeight 不会变，调用无副作用。
+  // 还得自己一路往下滑才找到刚才的推荐。没有消息时 scrollHeight 不变，调用无副作用。
   scrollBottom(false)
 })
 
@@ -144,7 +141,10 @@ const TOOL_LABELS: Record<string, string> = {
  */
 function scrollBottom(smooth = true) {
   nextTick(() => {
-    listRef.value?.scrollTo({ top: listRef.value.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
+    listRef.value?.scrollTo({
+      top: listRef.value.scrollHeight,
+      behavior: smooth ? 'smooth' : 'auto',
+    })
   })
 }
 
@@ -227,27 +227,17 @@ function applyQuota(next: AiQuota) {
 }
 
 /**
- * 对推荐结果点「喜欢 / 不喜欢」（PREF-11 / PREF-12）。
- *
- * 这两个按钮以前直接往 DishFeedback 写 LIKE，写进去的记录没有任何页面展示，
- * 用户点完「喜欢」在「我的菜」里却找不到这道菜。
- * 现在统一走 useDishState：喜欢 = 收藏（服务端同时写 LIKE 参与推荐加权），
- * 不喜欢 = DISLIKE（服务端同时删掉收藏），两种状态互斥；
- * 再点一次已选中的按钮会回到「普通」，这就是三态之间的切换方式。
+ * 对推荐结果点赞/点踩（PREF-12）。
+ * 失败不影响聊天主流程：401 提示登录，其余错误提示稍后再试。
  */
-async function toggleDishState(dish: DishDetail, next: 'like' | 'dislike') {
-  if (!session.loggedIn.value) {
-    showToast('登录后才能记录偏好')
-    return
-  }
-  const target = stateOf(dish.id) === next ? 'none' : next
+async function sendFeedback(msg: ChatMessage, dishId: string, action: 'LIKE' | 'DISLIKE') {
   try {
-    const result = await setState(dish, target)
-    if (result !== target) return
-    if (target === 'none') showToast('已恢复为普通菜品')
-    else showToast(target === 'like' ? '已喜欢，可在「我的菜」里找到' : '已记下，近期不再推荐')
+    await $fetch('/api/feedback', { method: 'POST', body: { dishId, action } })
+    msg.feedback = { ...(msg.feedback ?? {}), [dishId]: action }
+    showToast(action === 'LIKE' ? '已记下，会多推荐类似口味' : '已记下，近期不再推荐')
   } catch (err: unknown) {
-    showToast((err as Error).message || '记录失败，请稍后再试')
+    const status = (err as { statusCode?: number }).statusCode
+    showToast(status === 401 ? '登录后才能记录偏好' : '记录失败，请稍后再试')
   }
 }
 
@@ -502,23 +492,23 @@ function goBack() {
             <DishCard v-for="dish in msg.dishes" :key="dish.id" :dish="dish" track-source="AI" />
           </div>
 
-          <!-- 喜欢 / 不喜欢：与「我的菜」页共用同一份状态，喜欢即收藏，再点一次恢复为普通（PREF-11/12） -->
+          <!-- 赞/踩：只有带菜品的推荐气泡才需要反馈（PREF-12），游客点击会提示登录 -->
           <div v-if="msg.dishes?.length && !msg.error" class="chat__feedback">
             <div v-for="dish in msg.dishes" :key="dish.id" class="chat__feedback-row">
               <span class="chat__feedback-name">{{ dish.name }}</span>
               <button
                 type="button"
                 class="chat__feedback-btn"
-                :class="{ 'is-active': stateOf(dish.id) === 'like' }"
-                @click="toggleDishState(dish, 'like')"
+                :class="{ 'is-active': msg.feedback?.[dish.id] === 'LIKE' }"
+                @click="sendFeedback(msg, dish.id, 'LIKE')"
               >
                 喜欢
               </button>
               <button
                 type="button"
                 class="chat__feedback-btn"
-                :class="{ 'is-active': stateOf(dish.id) === 'dislike' }"
-                @click="toggleDishState(dish, 'dislike')"
+                :class="{ 'is-active': msg.feedback?.[dish.id] === 'DISLIKE' }"
+                @click="sendFeedback(msg, dish.id, 'DISLIKE')"
               >
                 不喜欢
               </button>
