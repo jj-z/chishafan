@@ -21,10 +21,14 @@ export interface ToolContext {
   /** 已按忌口/辣度/历史过滤的真实候选（REC-01）。 */
   candidates: RecommendCandidate[]
   /**
-   * 本轮请求的辣度上限：由用户本条消息解析得出（如「不要辣」→ 0，未提及时为 3）。
-   * 候选池已按「保存的偏好」过滤过一遍，这里再叠加请求级要求，避免模型忽略用户原话。
+   * 本轮请求的辣度区间：由用户本条消息解析得出（如「不要辣」→ 0~0，「微辣」→ 1~2，
+   * 未提及时为 0~3）。候选池已按「保存的偏好」过滤过一遍，这里再叠加请求级要求，
+   * 避免模型忽略用户原话。用区间而不是单一上限：只卡上限会让「我要微辣」变成
+   * 「不超过微辣」，候选中所有不辣的菜依然合法，用户会觉得 AI 没听懂。
    */
-  requestSpicyMax: number
+  requestSpicyRange: { min: number; max: number }
+  /** 本会话历史里已经推荐过的菜：用户说「换」「不要这几道」时优先剔除，避免原样重推。 */
+  avoidDishIds: Set<string>
   /** 近 7 天点过赞的菜，用于软加权（PREF-12）。 */
   likedDishIds: Set<string>
   categoryName: (categoryId: string) => string
@@ -308,15 +312,22 @@ function runRecommendDishes(args: unknown, ctx: ToolContext): ToolOutcome {
   const { mealType, keyword } = parsed.data
   const notes: string[] = []
 
-  // 辣度上限是硬约束（PREF-03），必须最先筛且筛空就失败：
-  // 用户说「不要辣」时，后面任何软筛选放宽都不能把辣菜放回来。
+  // 辣度区间是硬约束（PREF-03），必须最先筛且筛空就失败：
+  // 用户说「不要辣」时，后面任何软筛选放宽都不能把辣菜放回来；
+  // 用户说「要微辣」时同样不能给不辣的菜——这是本轮从「上限」改成「区间」的原因。
+  const { min: spicyMin, max: spicyMax } = ctx.requestSpicyRange
   const spicyPool = ctx.candidates.filter(
-    (candidate) => candidate.spicyLevel <= ctx.requestSpicyMax,
+    (candidate) => candidate.spicyLevel >= spicyMin && candidate.spicyLevel <= spicyMax,
   )
   if (!spicyPool.length) {
+    // 把区间翻成人话，便于模型如实告知「没有这个辣度档的菜」，而不是改推别的辣度。
+    const rangeText =
+      spicyMin === spicyMax
+        ? (SPICY_LABELS[spicyMin] ?? '该档')
+        : `${SPICY_LABELS[spicyMin] ?? ''}~${SPICY_LABELS[spicyMax] ?? ''}`
     return {
       ok: false,
-      error: `菜品库里没有辣度不超过「${SPICY_LABELS[ctx.requestSpicyMax] ?? '该档'}」的菜`,
+      error: `菜品库里没有辣度在「${rangeText}」范围内的菜`,
     }
   }
 
@@ -339,6 +350,22 @@ function runRecommendDishes(args: unknown, ctx: ToolContext): ToolOutcome {
   }
 
   if (!pool.length) return { ok: false, error: '没有同时满足忌口与辣度条件的菜' }
+
+  // 跨轮去重：用户在会话里已经看过这套菜时，先把它们剔出去，让「换一个」「不要这几道」
+  // 真的能换。只在剔完还能凑出完整一餐时生效——剔到连主菜/单品都不剩时保留原池，
+  // 否则会出现「配菜 + 配菜」这种不像一顿饭的结果。
+  const freshPool = pool.filter((candidate) => !ctx.avoidDishIds.has(candidate.id))
+  const keepsMealShape = freshPool.some(
+    (candidate) =>
+      candidate.servingMode === 'SINGLE' ||
+      (candidate.servingMode === 'DISH' && candidate.role === 'MAIN'),
+  )
+  if (freshPool.length && keepsMealShape) {
+    pool = freshPool
+  } else if (ctx.avoidDishIds.size) {
+    // 池子确实太小，换不出新的：如实说明，由模型告诉用户「能配的就这几道」。
+    notes.push('菜品库里还能搭配的菜不多了，这次还是这几道')
+  }
 
   const meal = composeMeal(pool, ctx)
   if (!meal.dishes.length) return { ok: false, error: '没有可搭配的菜' }

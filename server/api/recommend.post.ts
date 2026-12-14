@@ -12,13 +12,18 @@ import {
   type RecommendEvent,
   type RecommendResultEvent,
 } from '../../shared/schemas/recommend'
-import { dishSelect, listRecommendCandidates, toDishDetail } from '../utils/dish'
+import {
+  dishSelect,
+  listRecommendCandidates,
+  toDishDetail,
+  type RecommendCandidate,
+} from '../utils/dish'
 import { runAgent } from '../utils/agent'
 import { weatherMealHint } from '../utils/ambient'
 import { getLlmConfig } from '../utils/llm'
 import { loadRecommendContext, toAmbientDto } from '../utils/recommend'
 import { consumeAiQuota } from '../utils/rateLimit'
-import { parseDishMarker, parseSpicyCap, detectOffTopic, stripToolNarration } from '../utils/recommendParse'
+import { parseDishMarker, parseSpicyRange, detectOffTopic, stripToolNarration } from '../utils/recommendParse'
 import { buildAnswerCacheKey, isRefreshIntent } from '../utils/answerCache'
 import { chargeTokens, getTokenQuota, quotaSubject, registerAiRequest } from '../utils/tokenQuota'
 import { quotaDay, tokenLimitFor } from '../utils/quotaMath'
@@ -150,6 +155,11 @@ function buildSystemPrompt(
     '- recommend_dishes 返回的是一套餐（主食 + 主菜 + 配菜/汤），你要按这套整体介绍，',
     '  说明为什么这一餐适合用户此刻，而不是把菜一道一道孤立点评；',
     '- 只能介绍工具返回的菜，禁止自己增删或替换；',
+    '- 调用 recommend_dishes 时，keyword 只填真实的口味/食材词（如「面」「牛肉」「清淡」）；',
+    '  不要填辣度档位（微辣/中辣）或「推荐」「类似」「换一个」这类泛词——辣度已由服务端按',
+    '  用户原话硬过滤，泛词只会让工具误判成「没有匹配的菜」；',
+    '- 用户说「换一个」「不要这几道」时同样调用 recommend_dishes，工具会自动避开本会话已推荐过的菜；',
+    '  工具提示「还能搭配的菜不多了」时如实说明选择有限，禁止编造新菜填空；',
     '- 用户在这条消息里提出的辣度要求（如「不要辣」「清淡点」）已在本轮工具内硬过滤，',
     '  解释理由时不得与这条要求矛盾；工具返回「没有辣度不超过…的菜」时如实告知，不要改推更辣的菜。',
     '- 工具提示「没有完全匹配」时，照实说一句「没有完全对上的，按口味配了相近的」即可，不要因此拒绝推荐。',
@@ -179,6 +189,8 @@ function buildSystemPrompt(
     '',
     '【诚实原则】',
     '- 工具没有给出的信息不要推测或编造；',
+    '- 任何给出菜名的回答都必须来自 recommend_dishes 的返回；没有调用工具就不要报菜名',
+    '  （包括「肠粉」「豆浆」这类凭印象想到的菜），否则就是用户拿到了菜库里没有的推荐；',
     '- 禁止描述工具调用过程（例如「我需要调用某个工具」「让我先查一下」），直接给结论；',
     '- 禁止输出工具名（get_weather、recommend_dishes 等）、参数 JSON、「已完成：<时间>」这类回执；',
     '  工具报错时不要复述报错，用一句人话说明结果即可。',
@@ -213,6 +225,27 @@ async function loadLikedDishIds(userId: string | null): Promise<Set<string>> {
   } catch {
     return new Set()
   }
+}
+
+/**
+ * 从历史回复里找出「本会话已经推荐过」的菜。
+ *
+ * 前端回传的历史只有纯文本（菜品卡片不随历史传输），但 AI 的回复正文一定会点名菜名，
+ * 所以拿候选菜名反向匹配即可，比在 prompt 里要求模型「自己记住别重复」可靠得多。
+ * 匹配不到就是空集合，不影响首次推荐。
+ */
+function collectRecommendedIds(
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+  candidates: RecommendCandidate[],
+): Set<string> {
+  const assistantText = history
+    .filter((item) => item.role === 'assistant')
+    .map((item) => item.content)
+    .join('\n')
+  if (!assistantText) return new Set()
+  return new Set(
+    candidates.filter((candidate) => assistantText.includes(candidate.name)).map((c) => c.id),
+  )
 }
 
 export default defineEventHandler(async (event) => {
@@ -414,14 +447,17 @@ export default defineEventHandler(async (event) => {
     const categoryName = (id: string) => categoryMap.get(id) ?? '其他'
 
     const likedDishIds = await loadLikedDishIds(userId)
-    // 用户这条消息里的辣度要求（「不要辣」「清淡点」）作为本轮硬上限。
+    // 用户这条消息里的辣度要求（「不要辣」「我要微辣」）作为本轮硬性区间。
     // 不交给模型自觉遵守：硬约束一旦靠模型，实测会被它用「下雨天驱寒」之类理由绕过。
-    const requestSpicyMax = parseSpicyCap(body.message) ?? 3
+    const requestSpicyRange = parseSpicyRange(body.message) ?? { min: 0, max: 3 }
+    // 本会话已经推荐过的菜：用户说「换」「不要这几道」时工具会优先避开它们。
+    const avoidDishIds = collectRecommendedIds(history, candidates)
     const toolContext: ToolContext = {
       userId,
       context,
       candidates,
-      requestSpicyMax,
+      requestSpicyRange,
+      avoidDishIds,
       likedDishIds,
       categoryName,
     }
@@ -452,11 +488,15 @@ export default defineEventHandler(async (event) => {
     agentSteps = agentResult.steps
 
     // 标记里的菜名只是「模型的选择」，菜品数据必须按菜名反查数据库组装（REC-02）。
-    // 匹配池同样受本轮辣度上限约束：否则模型可能从上一轮历史里复述出一道辣菜。
+    // 匹配池同样受本轮辣度区间约束：否则模型可能从上一轮历史里复述出一道不符辣度的菜。
     const markerCandidates =
-      requestSpicyMax >= 3
+      requestSpicyRange.min === 0 && requestSpicyRange.max >= 3
         ? candidates
-        : candidates.filter((candidate) => candidate.spicyLevel <= requestSpicyMax)
+        : candidates.filter(
+            (candidate) =>
+              candidate.spicyLevel >= requestSpicyRange.min &&
+              candidate.spicyLevel <= requestSpicyRange.max,
+          )
     const parsed = parseDishMarker(agentResult.text, markerCandidates)
     // 工具报错后模型会把「已完成：<时间> / 工具名 / 参数 JSON」当正文写出来，
     // 这些是调试信息，先整行剥掉再走后续兜底（REC-16）。
@@ -583,6 +623,7 @@ export default defineEventHandler(async (event) => {
         tokens: usedTokens,
         grounded: agentResult.grounded,
         usedTools: agentResult.usedTools,
+        avoidCount: avoidDishIds.size,
         truncated: agentResult.truncated,
         ok: true,
       }),

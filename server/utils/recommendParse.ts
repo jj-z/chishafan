@@ -36,41 +36,88 @@ export function matchCandidateByName(
   )
 }
 
+/** 本轮辣度区间，取值对应 SPICY_LABELS 的 0~3 档（不辣 / 微辣 / 中辣 / 特辣）。 */
+export interface SpicyRange {
+  /** 至少要多少辣：用户说「要微辣」时不能给不辣的菜。 */
+  min: number
+  /** 最多能接受多少辣：用户说「不要辣」时不能再出现辣菜。 */
+  max: number
+}
+
 /**
- * 从用户这一条消息里解析出「本轮辣度上限」（PREF-03 的请求级叠加）。
+ * 从用户这一条消息里解析出「本轮想要的辣度区间」（PREF-03 的请求级叠加）。
  *
  * 为什么要用代码解析而不是交给模型传参：辣度是硬约束，实测模型会为了「下雨天驱寒」
  * 之类理由把用户明确说的「不要辣」放在一边，推荐出中辣菜。硬约束必须由服务端决定，
  * 不能依赖模型守规矩。
  *
- * 匹配顺序很重要：先判「完全不辣」，再判「稍微辣一点」，最后才是「中辣」。
- * 例如「不要太辣」不会被「不要辣」误伤（两者不相邻），会落到「太辣」→ 1。
+ * 为什么是区间而不是单一上限：原实现只解析上限，「我要微辣的」会被理解成
+ * 「不超过微辣」，而候选中辣度更低的菜全部合法，于是用户越强调要辣、拿到的越可能
+ * 是一桌不辣的菜。改成 1~2 档后，既不会越过用户的忍受度，也不会掉回不辣。
  *
- * 返回 undefined 表示用户没有表达辣度要求，由调用方沿用默认上限。
+ * 判定顺序很关键：
+ * 1. 「不要清淡」先于「清淡」：前者是想吃重口，按「想要清淡」处理会给出完全相反的推荐；
+ * 2. 「不要辣」先于「太辣」：前者是 0 档硬约束，后者只是嫌辣、可接受 0~1 档；
+ * 3. 「不要辣」要求否定词与「辣」相邻，所以「不要太辣」不会被误判成 0 档。
+ *
+ * 返回 undefined 表示用户没有表达辣度要求，由调用方沿用默认区间。
  */
-export function parseSpicyCap(message: string): number | undefined {
+export function parseSpicyRange(message: string): SpicyRange | undefined {
   const text = message.replace(/\s/g, '')
-  // 0：明确不要辣
-  if (/(不要|不吃|不能吃|吃不了|受不了|怕|戒|忌|免|无)辣|不辣|零辣/.test(text)) return 0
-  // 1：只要微辣 / 嫌太辣 / 要清淡
-  if (/微辣|少辣|少放辣|辣椒少|太辣|清淡|温和/.test(text)) return 1
-  // 2：中辣
-  if (/中辣/.test(text)) return 2
+  // 明确不要清淡 = 想重口，必须排在「清淡」之前
+  if (/(不要|不吃|不想吃|别|拒绝).{0,2}清淡/.test(text)) return { min: 1, max: 3 }
+  // 0 档：明确不要辣（「不要太辣」不在此列：两者字面不相邻）
+  if (/(不要|别|不吃|不想吃|不能吃|吃不了|受不了|怕|戒|忌|免|无)辣|不辣|零辣/.test(text)) {
+    return { min: 0, max: 0 }
+  }
+  // 重口：从 2 档起放宽，避免「特辣」在菜品库里直接筛空
+  if (/变态辣|爆辣|特辣|重辣|超辣|巨辣/.test(text)) return { min: 2, max: 3 }
+  if (/中辣/.test(text)) return { min: 2, max: 2 }
+  // 微辣放宽到 1~2 档：菜品库里恰好是 1 档的主菜很少，严格 1 档会把候选筛空
+  if (/微辣|小辣|少辣|少放辣|辣椒少|一点点辣/.test(text)) return { min: 1, max: 2 }
+  if (/太辣/.test(text)) return { min: 0, max: 1 }
+  if (/清淡|温和|不油腻/.test(text)) return { min: 0, max: 1 }
+  // 只说「想吃辣的」：要求有辣度，但不强求到中辣
+  if (/想吃.{0,2}辣|要辣|来点辣|辣的|辣一点|辣些/.test(text)) return { min: 1, max: 3 }
   return undefined
 }
 
-/**
- * 推荐工具接受的餐别。LATE_NIGHT 来自 get_current_time 的 mealPeriod，
- * 模型会原样传给工具；菜品本身只分早/午/晚/不限。
- */
+/** 推荐工具接受的餐别。LATE_NIGHT 来自 get_current_time 的 mealPeriod，
+ * 模型会原样传给工具；菜品本身只分早/午/晚/不限。 */
 const ALLOWED_MEAL_TYPES = ['BREAKFAST', 'LUNCH', 'DINNER', 'LATE_NIGHT', 'ANY']
+
+/**
+ * 关键词里的泛词：工具是拿 keyword 去菜名/标签/食材里做子串匹配的，
+ * 「推荐」「类似」「换一个」这类词 100% 命中不了，只会让每轮都显示「未完全匹配」。
+ * 实测模型会把用户原话整句塞进 keyword，所以必须在服务端洗掉。
+ */
+const GENERIC_KEYWORD_PATTERN =
+  /推荐|类似|差不多|一样|菜品|换一|换个|换套|别的|其他|随便|都行|什么|啥|来点|来一|想吃|一下|一点|一些|吃/g
+
+/** 辣度档位词：辣度已由 parseSpicyRange 解析成区间硬过滤，不该再当关键词用。 */
+const SPICY_KEYWORD_PATTERN = /(微|中|特|重|超|巨|爆|变态|一点点|小)辣|少辣|不辣|辣度|辣的/g
+
+/**
+ * 清洗模型传来的关键词：去掉泛词与辣度档位词，只保留真实的口味/食材信息。
+ * 洗空说明这句话里没有可匹配的内容，调用方应丢弃 keyword 字段而不是传空串。
+ *
+ * 注意只删「菜」「辣」这类单独成词的情况，不能无差别删字：
+ * 「白菜」「辣子鸡」里的字要保留，否则关键词会把真实菜名/食材改坏。
+ */
+export function cleanKeyword(raw: string): string {
+  return raw
+    .replace(SPICY_KEYWORD_PATTERN, '')
+    .replace(GENERIC_KEYWORD_PATTERN, '')
+    .replace(/[\s,，。、!！?？:：的]/g, '')
+}
 
 /**
  * 清洗模型传给 recommend_dishes 的参数，避免一次「手抖」搞挂整轮推荐。
  *
  * 实测 glm-4-flash 约 20% 的概率会传 `keyword: ""`（没有筛选意图时给了空串），
- * 也可能多塞一个 schema 里没声明的字段。这些都属于「无害的多余输入」：
- * - 空 keyword 等于「不按关键词筛选」，直接丢弃，让 zod 的 optional 兜底；
+ * 也可能多塞一个 schema 里没声明的字段，甚至把用户原话整句（「类似」「微辣」）
+ * 当成关键词。这些都属于「无害的多余输入」：
+ * - keyword 先清洗泛词与辣度词，洗完为空就丢弃，让 zod 的 optional 兜底；
  * - limit 传成数字字符串（如 "3"）时转回 number，传成非法值时丢弃；
  * - mealType 传了枚举外的值（如 "SNACK"）时丢弃，让工具按时间自己推断餐别，
  *   而不是整轮推荐失败——餐别本来就是软筛选，猜错也不该让用户拿不到菜；
@@ -83,9 +130,15 @@ export function normalizeRecommendArgs(raw: unknown): unknown {
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (key === 'keyword') {
-      // 空串或全空白视为没有关键词，丢弃而不是报错。
-      if (typeof value === 'string' && value.trim() === '') continue
-      out[key] = value
+      if (typeof value !== 'string') {
+        out[key] = value
+        continue
+      }
+      // 洗掉泛词与辣度档位词后为空，说明本来就没有真实的口味/食材信息，
+      // 丢弃这个字段让 optional 兜底，而不是传空串触发 min(1) 校验失败。
+      const cleaned = cleanKeyword(value)
+      if (!cleaned || /^(辣|菜)+$/.test(cleaned)) continue
+      out[key] = cleaned
       continue
     }
     if (key === 'mealType') {

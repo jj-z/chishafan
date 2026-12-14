@@ -9,7 +9,7 @@ import {
   normalizeName,
   normalizeRecommendArgs,
   parseDishMarker,
-  parseSpicyCap,
+  parseSpicyRange,
   stripInternalIds,
   stripToolNarration,
 } from '../../server/utils/recommendParse'
@@ -74,28 +74,39 @@ describe('stripInternalIds', () => {
   })
 })
 
-describe('parseSpicyCap', () => {
-  it('明确不要辣时上限是 0', () => {
-    expect(parseSpicyCap('明天带孩子吃什么好？不要辣')).toBe(0)
-    expect(parseSpicyCap('我不吃辣')).toBe(0)
-    expect(parseSpicyCap('不能吃辣')).toBe(0)
+describe('parseSpicyRange', () => {
+  it('明确不要辣时区间是 0~0', () => {
+    expect(parseSpicyRange('明天带孩子吃什么好？不要辣')).toEqual({ min: 0, max: 0 })
+    expect(parseSpicyRange('我不吃辣')).toEqual({ min: 0, max: 0 })
+    expect(parseSpicyRange('不能吃辣')).toEqual({ min: 0, max: 0 })
   })
 
-  it('只要微辣或嫌太辣时上限是 1', () => {
-    expect(parseSpicyCap('微辣就行')).toBe(1)
-    expect(parseSpicyCap('别太辣，清淡点')).toBe(1)
-    // 「不要太辣」不能被「不要辣」误判成 0：两者字面不相邻，应落到「太辣」→ 1。
-    expect(parseSpicyCap('不要太辣')).toBe(1)
+  it('要微辣时下限是 1，不会退化成「不辣」', () => {
+    expect(parseSpicyRange('微辣就行')).toEqual({ min: 1, max: 2 })
   })
 
-  it('提到中辣时上限是 2', () => {
-    expect(parseSpicyCap('来个中辣的吧')).toBe(2)
+  it('嫌太辣或要清淡时区间是 0~1', () => {
+    expect(parseSpicyRange('别太辣，清淡点')).toEqual({ min: 0, max: 1 })
+    // 「不要太辣」不能被「不要辣」误判成 0~0：两者字面不相邻，应落到「太辣」。
+    expect(parseSpicyRange('不要太辣')).toEqual({ min: 0, max: 1 })
+    expect(parseSpicyRange('清淡点')).toEqual({ min: 0, max: 1 })
   })
 
-  it('没表达辣度要求时返回 undefined，由调用方沿用默认上限', () => {
-    expect(parseSpicyCap('明天带孩子吃什么好')).toBeUndefined()
-    expect(parseSpicyCap('想吃点辣的')).toBeUndefined()
-    expect(parseSpicyCap('来点特辣')).toBeUndefined()
+  it('「不要清淡」表达的是想吃重口，与「清淡」结果相反', () => {
+    expect(parseSpicyRange('我要微辣的，不要清淡的')).toEqual({ min: 1, max: 3 })
+  })
+
+  it('提到中辣/特辣时给出对应区间', () => {
+    expect(parseSpicyRange('来个中辣的吧')).toEqual({ min: 2, max: 2 })
+    expect(parseSpicyRange('来点特辣')).toEqual({ min: 2, max: 3 })
+  })
+
+  it('只说想吃辣时要求有辣度，而不是回落到默认全量', () => {
+    expect(parseSpicyRange('想吃点辣的')).toEqual({ min: 1, max: 3 })
+  })
+
+  it('没表达辣度要求时返回 undefined，由调用方沿用默认区间', () => {
+    expect(parseSpicyRange('明天带孩子吃什么好')).toBeUndefined()
   })
 })
 
@@ -176,6 +187,25 @@ describe('normalizeRecommendArgs', () => {
     expect(out.keyword).toBe('清淡')
   })
 
+  it('洗掉泛词与辣度档位词，避免每轮都「未完全匹配」', () => {
+    // 模型会把用户原话整句当关键词传进来，这些词在菜名/标签里必然匹配不到。
+    expect(normalizeRecommendArgs({ keyword: '类似' })).not.toHaveProperty('keyword')
+    expect(normalizeRecommendArgs({ keyword: '微辣' })).not.toHaveProperty('keyword')
+    expect(normalizeRecommendArgs({ keyword: '辣' })).not.toHaveProperty('keyword')
+    expect(normalizeRecommendArgs({ keyword: '推荐一下' })).not.toHaveProperty('keyword')
+
+    // 真实食材/菜名不能被误伤。
+    expect((normalizeRecommendArgs({ keyword: '辣子鸡' }) as Record<string, unknown>).keyword).toBe(
+      '辣子鸡',
+    )
+    expect((normalizeRecommendArgs({ keyword: '想吃面' }) as Record<string, unknown>).keyword).toBe(
+      '面',
+    )
+    expect(
+      (normalizeRecommendArgs({ keyword: '清淡的' }) as Record<string, unknown>).keyword,
+    ).toBe('清淡')
+  })
+
   it('把数字字符串 limit 转成 number', () => {
     const out = normalizeRecommendArgs({ limit: '3', mealType: 'LUNCH' }) as Record<
       string,
@@ -196,12 +226,12 @@ describe('normalizeRecommendArgs', () => {
 
   it('未知字段原样保留，交给 zod 默认忽略，而不是让整轮推荐失败', () => {
     const out = normalizeRecommendArgs({
-      keyword: '辣',
+      keyword: '牛肉',
       mealType: 'DINNER',
       city: '广州',
     }) as Record<string, unknown>
     expect(out.city).toBe('广州')
-    expect(out.keyword).toBe('辣')
+    expect(out.keyword).toBe('牛肉')
   })
 
   it('未知 mealType 丢弃而不是让整轮推荐失败，大小写写错则纠正', () => {
