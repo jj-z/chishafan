@@ -60,12 +60,20 @@ export function parseSpicyCap(message: string): number | undefined {
 }
 
 /**
+ * 推荐工具接受的餐别。LATE_NIGHT 来自 get_current_time 的 mealPeriod，
+ * 模型会原样传给工具；菜品本身只分早/午/晚/不限。
+ */
+const ALLOWED_MEAL_TYPES = ['BREAKFAST', 'LUNCH', 'DINNER', 'LATE_NIGHT', 'ANY']
+
+/**
  * 清洗模型传给 recommend_dishes 的参数，避免一次「手抖」搞挂整轮推荐。
  *
  * 实测 glm-4-flash 约 20% 的概率会传 `keyword: ""`（没有筛选意图时给了空串），
  * 也可能多塞一个 schema 里没声明的字段。这些都属于「无害的多余输入」：
  * - 空 keyword 等于「不按关键词筛选」，直接丢弃，让 zod 的 optional 兜底；
  * - limit 传成数字字符串（如 "3"）时转回 number，传成非法值时丢弃；
+ * - mealType 传了枚举外的值（如 "SNACK"）时丢弃，让工具按时间自己推断餐别，
+ *   而不是整轮推荐失败——餐别本来就是软筛选，猜错也不该让用户拿不到菜；
  * - 未知字段原样保留，交给 zod 默认行为（忽略）——多一个无关参数不该让用户啥也得不到。
  *
  * 返回值仍是 unknown，交给调用方用 zod 再校验一次，保证类型安全。
@@ -78,6 +86,12 @@ export function normalizeRecommendArgs(raw: unknown): unknown {
       // 空串或全空白视为没有关键词，丢弃而不是报错。
       if (typeof value === 'string' && value.trim() === '') continue
       out[key] = value
+      continue
+    }
+    if (key === 'mealType') {
+      // 大小写写错（如 "dinner"）也顺手纠正，避免因为格式问题让推荐失败。
+      const normalized = typeof value === 'string' ? value.trim().toUpperCase() : ''
+      if (ALLOWED_MEAL_TYPES.includes(normalized)) out[key] = normalized
       continue
     }
     if (key === 'limit') {
@@ -135,6 +149,35 @@ export function detectOffTopic(message: string): string | null {
     if (pattern.test(text)) return label
   }
   return null
+}
+
+/** 出现在正文里的工具名：正常文案永远不该出现，出现即说明模型在复述调用过程。 */
+const TOOL_NAME_PATTERN =
+  /(recommend_dishes|get_current_time|get_weather|get_location|search_knowledge|record_feedback)/
+
+/**
+ * 去掉正文里「复述工具调用」的整行内容。
+ *
+ * 实测工具报错后模型会把调用过程写进回答，例如：
+ *   已完成：2026-12-14 21:38
+ *   recommend_dishes
+ *   {"mealType":"LATE_NIGHT"}
+ * 这些是调试信息，用户只该看到结论。只删「整行」而不是做局部替换，
+ * 避免把正常句子里偶然出现的关键词也切坏。
+ */
+export function stripToolNarration(text: string): string {
+  const kept = text.split(/\r?\n/).filter((line) => {
+    const trimmed = line.trim()
+    if (!trimmed) return true
+    if (TOOL_NAME_PATTERN.test(trimmed)) return false
+    // 整行就是一个 JSON 对象/数组（工具参数被原样贴了出来）
+    if (/^[[{].*[}\]]$/.test(trimmed)) return false
+    // 「已完成：<时间戳>」这类调用回执
+    if (/^已完成\s*[:：]/.test(trimmed)) return false
+    return true
+  })
+  // 删行后可能留下连续空行，压缩成一段，避免气泡里出现大块空白。
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
 /**

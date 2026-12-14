@@ -18,7 +18,7 @@ import { weatherMealHint } from '../utils/ambient'
 import { getLlmConfig } from '../utils/llm'
 import { loadRecommendContext, toAmbientDto } from '../utils/recommend'
 import { consumeAiQuota } from '../utils/rateLimit'
-import { parseDishMarker, parseSpicyCap, detectOffTopic } from '../utils/recommendParse'
+import { parseDishMarker, parseSpicyCap, detectOffTopic, stripToolNarration } from '../utils/recommendParse'
 import { buildAnswerCacheKey, isRefreshIntent } from '../utils/answerCache'
 import { chargeTokens, getTokenQuota, quotaSubject, registerAiRequest } from '../utils/tokenQuota'
 import { quotaDay, tokenLimitFor } from '../utils/quotaMath'
@@ -180,6 +180,8 @@ function buildSystemPrompt(
     '【诚实原则】',
     '- 工具没有给出的信息不要推测或编造；',
     '- 禁止描述工具调用过程（例如「我需要调用某个工具」「让我先查一下」），直接给结论；',
+    '- 禁止输出工具名（get_weather、recommend_dishes 等）、参数 JSON、「已完成：<时间>」这类回执；',
+    '  工具报错时不要复述报错，用一句人话说明结果即可。',
     '- 禁止复述工具返回的原始字段或内部说明，用你自己的口语表达。',
     '',
     '【用户上下文】',
@@ -456,7 +458,9 @@ export default defineEventHandler(async (event) => {
         ? candidates
         : candidates.filter((candidate) => candidate.spicyLevel <= requestSpicyMax)
     const parsed = parseDishMarker(agentResult.text, markerCandidates)
-    let text = parsed.text
+    // 工具报错后模型会把「已完成：<时间> / 工具名 / 参数 JSON」当正文写出来，
+    // 这些是调试信息，先整行剥掉再走后续兜底（REC-16）。
+    let text = stripToolNarration(parsed.text)
     let ids = parsed.dishes.map((dish) => dish.id)
 
     // 模型偶尔会漏输出标记：用推荐工具真正选中的菜兜底，保证「有推荐就一定有卡片」。
@@ -483,6 +487,11 @@ export default defineEventHandler(async (event) => {
       /(调用|使用).{0,6}(工具|接口)|让我.{0,3}查/.test(text)
     ) {
       text = '我只掌握这个 App 的菜品信息，这个问题暂时帮不了你。'
+    }
+
+    // 剥掉调用过程后正文可能什么都不剩（整段都在复述工具），补一句人话而不是留空气泡。
+    if (!text && !ids.length) {
+      text = '这个我暂时帮不了你，说说今天想吃什么？'
     }
     const rows = ids.length
       ? await prisma.dish.findMany({

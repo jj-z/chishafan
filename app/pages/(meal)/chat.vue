@@ -9,7 +9,7 @@ import type { AiQuota, RecommendEvent } from '#shared/schemas/recommend'
 // 对话存在 useState 里：切去别的页面再回来不清空，刷新页面才重置。
 
 usePageSeo({
-  title: 'AI 选菜',
+  title: 'AI 帮我选',
   description: '把口味、预算、忌口告诉 AI，让它直接从菜品库里帮你挑一餐。',
 })
 
@@ -53,6 +53,58 @@ const { trackImpressions } = useRecommendTracking()
 // id 必须单调递增：useState 里可能还留着上一次离开页面时的消息，
 // 组件重新 setup 时从现有最大 id 继续，避免 key 冲突。
 let msgSeq = messages.value.reduce((max, m) => Math.max(max, m.id), 0)
+
+// ===== 会话持久化 =====
+// useState 只活在内存里，刷新页面就清零，用户刚聊出来的推荐会全部丢失。
+// 站内跳转仍走 useState（更快、不落盘），只有刷新/重新打开才从 localStorage 恢复。
+const STORAGE_KEY = 'chishafan:chat:v1'
+/** 最多保留 40 条（约 20 轮）：再多会撑大 localStorage，用户也翻不回去。 */
+const MAX_STORED_MESSAGES = 40
+
+function restoreMessages() {
+  if (!import.meta.client) return
+  // 站内跳转回来时 useState 里还有消息，不能被旧存储覆盖。
+  if (messages.value.length) return
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return
+    const saved: unknown = JSON.parse(raw)
+    if (!Array.isArray(saved) || !saved.length) return
+    // 刷新回来后不能保留「正在打字」的中间态，否则光标会一直闪。
+    const restored = saved
+      .filter((item): item is ChatMessage => Boolean(item) && typeof item === 'object')
+      .filter((item) => item.role === 'user' || item.role === 'assistant')
+      .map((item) => ({ ...item, typing: false }))
+    if (!restored.length) return
+    messages.value = restored
+    msgSeq = restored.reduce((max, m) => Math.max(max, m.id || 0), 0)
+  } catch {
+    // 存储被清空或格式变化（版本升级）时直接忽略，不能因为读缓存失败卡住页面。
+  }
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+/** 消息变化后防抖落盘：流式期间每帧都写 localStorage 会拖慢打字机效果。 */
+watch(
+  messages,
+  () => {
+    if (!import.meta.client) return
+    if (saveTimer) clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      try {
+        const plain = messages.value
+          .slice(-MAX_STORED_MESSAGES)
+          .map(({ typing, ...rest }) => rest)
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(plain))
+      } catch {
+        // 超出配额就放弃持久化，会话本身仍可继续用。
+      }
+    }, 300)
+  },
+  { deep: true },
+)
+
+onMounted(restoreMessages)
 
 const suggestions = [
   '今天想吃点辣的',
@@ -323,6 +375,14 @@ function clearChat() {
   messages.value = []
   msgSeq = 0
   flushTyping()
+  // 清空是用户的明确意图：连持久化副本一起删，刷新后也不能把旧对话带回来。
+  if (import.meta.client) {
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch {
+      // 存储不可用（隐私模式）时忽略，只清内存即可。
+    }
+  }
 }
 
 function goBack() {

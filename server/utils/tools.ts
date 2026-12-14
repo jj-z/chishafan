@@ -60,7 +60,9 @@ const locationArgs = z.object({}).strict()
 
 const recommendArgs = z.object({
   limit: z.number().int().min(1).max(12).optional(),
-  mealType: z.enum(['BREAKFAST', 'LUNCH', 'DINNER', 'ANY']).optional(),
+  // LATE_NIGHT 是 get_current_time 返回的合法餐段（21 点后），模型会原样传进来；
+  // 菜品本身只分早/午/晚/不限，因此这里接受宵夜、筛选时归到晚餐池（见 toDishMealType）。
+  mealType: z.enum(['BREAKFAST', 'LUNCH', 'DINNER', 'LATE_NIGHT', 'ANY']).optional(),
   keyword: z.string().trim().min(1).max(30).optional(),
 })
 // 刻意不 .strict()：模型偶尔多塞一个 schema 外的字段（或空 keyword 已被 normalize 丢弃），
@@ -320,7 +322,9 @@ function runRecommendDishes(args: unknown, ctx: ToolContext): ToolOutcome {
 
   // 餐别是软筛选：命中不了就退回全量，否则「晚餐时段只有早餐菜」会直接推不出东西。
   let pool = spicyPool
-  const targetMeal = mealType && mealType !== 'ANY' ? mealType : inferMealType()
+  const requested = mealType && mealType !== 'ANY' ? mealType : inferMealType()
+  // 宵夜（21 点后）沿用晚餐池：菜品没有单独的宵夜分类，直接按 LATE_NIGHT 过滤会永远筛空。
+  const targetMeal = requested === 'LATE_NIGHT' ? 'DINNER' : requested
   const byMeal = pool.filter(
     (candidate) => candidate.mealType === targetMeal || candidate.mealType === 'ANY',
   )

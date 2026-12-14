@@ -11,6 +11,7 @@ import {
   parseDishMarker,
   parseSpicyCap,
   stripInternalIds,
+  stripToolNarration,
 } from '../../server/utils/recommendParse'
 import type { RecommendCandidate } from '../../server/utils/dish'
 
@@ -128,6 +129,27 @@ describe('detectOffTopic', () => {
   })
 })
 
+describe('stripToolNarration', () => {
+  it('剥掉工具名、参数 JSON 与调用回执整行', () => {
+    const raw = [
+      '已完成：2026-12-14 21:38',
+      'recommend_dishes',
+      '{"mealType":"LATE_NIGHT"}',
+      '这个点适合来点热乎的。',
+    ].join('\n')
+    expect(stripToolNarration(raw)).toBe('这个点适合来点热乎的。')
+  })
+
+  it('保留正常文案，不误伤含菜品名的句子', () => {
+    const text = '清蒸鲈鱼清淡不油，配蒜蓉西兰花正好。'
+    expect(stripToolNarration(text)).toBe(text)
+  })
+
+  it('整段都是调用过程时返回空串，交由调用方兜底文案', () => {
+    expect(stripToolNarration('get_weather\n{"city":"广州"}')).toBe('')
+  })
+})
+
 describe('normalizeRecommendArgs', () => {
   it('丢弃空字符串 keyword，避免触发 min(1) 校验失败', () => {
     const out = normalizeRecommendArgs({ keyword: '', mealType: 'DINNER' }) as Record<
@@ -180,6 +202,22 @@ describe('normalizeRecommendArgs', () => {
     }) as Record<string, unknown>
     expect(out.city).toBe('广州')
     expect(out.keyword).toBe('辣')
+  })
+
+  it('未知 mealType 丢弃而不是让整轮推荐失败，大小写写错则纠正', () => {
+    const unknown = normalizeRecommendArgs({ mealType: 'SNACK', keyword: '面' }) as Record<
+      string,
+      unknown
+    >
+    expect(unknown).not.toHaveProperty('mealType')
+    expect(unknown.keyword).toBe('面')
+
+    const lower = normalizeRecommendArgs({ mealType: 'dinner' }) as Record<string, unknown>
+    expect(lower.mealType).toBe('DINNER')
+
+    // 宵夜是 get_current_time 返回的合法餐段，必须保留
+    const lateNight = normalizeRecommendArgs({ mealType: 'LATE_NIGHT' }) as Record<string, unknown>
+    expect(lateNight.mealType).toBe('LATE_NIGHT')
   })
 
   it('非对象输入原样返回，不抛错', () => {

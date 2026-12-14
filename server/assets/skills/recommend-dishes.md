@@ -10,8 +10,8 @@
     "properties": {
       "mealType": {
         "type": "string",
-        "description": "餐别筛选：BREAKFAST / LUNCH / DINNER / ANY。不传时按当前时间推断。",
-        "enum": ["BREAKFAST", "LUNCH", "DINNER", "ANY"]
+        "description": "餐别筛选：BREAKFAST / LUNCH / DINNER / LATE_NIGHT / ANY。不传时按当前时间推断。宵夜（21 点后）传 LATE_NIGHT，工具会归到晚餐池。",
+        "enum": ["BREAKFAST", "LUNCH", "DINNER", "LATE_NIGHT", "ANY"]
       },
       "keyword": {
         "type": "string",
@@ -36,3 +36,4 @@
 5. note 说「没有完全匹配」时，如实说一句即可，不要因此拒绝推荐；
 6. 用户这条消息里的辣度要求（如「不要辣」「清淡点」）已在工具内硬过滤；返回「没有辣度不超过…的菜」时照实说明，不要改推更辣的菜。
 7. 没有口味关键词时不要传 `keyword` 字段（不要传空字符串）；不传 `mealType` 时工具会按当前时间推断餐别。
+8. 正文里不要复述工具名、参数 JSON 或「已完成：<时间>」这类调用回执；工具报错时只用一句人话说明结果。
